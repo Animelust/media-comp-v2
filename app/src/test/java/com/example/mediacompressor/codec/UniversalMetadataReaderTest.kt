@@ -12,7 +12,7 @@ class UniversalMetadataReaderTest {
         val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
         val icc = "test-profile".toByteArray()
         val compressed = ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(icc) } }.toByteArray()
-        val xmp = "<x:xmpmeta/>".toByteArray()
+        val xmp = "<x:xmpmeta><hdrgm:Version>1.0</hdrgm:Version></x:xmpmeta>".toByteArray()
         val itxt = "XML:com.adobe.xmp\u0000".toByteArray() + byteArrayOf(0, 0) +
             byteArrayOf(0) + byteArrayOf(0) + xmp
         val png = ByteArrayOutputStream().apply {
@@ -31,6 +31,7 @@ class UniversalMetadataReaderTest {
         assertArrayEquals(xmp, result.xmp)
         assertEquals(16, result.hdr.cicpTransfer)
         assertEquals(true, result.hdr.fullRange)
+        assertTrue(result.hdr.hasGainMap)
     }
 
     @Test fun readsWebpExifIccAndXmp() {
@@ -54,6 +55,7 @@ class UniversalMetadataReaderTest {
         assertArrayEquals(exif, result.exifTiff)
         assertArrayEquals(icc, result.iccProfile)
         assertArrayEquals(xmp, result.xmp)
+        assertTrue(result.hdr.hasGainMap)
     }
 
     @Test fun identifiesIsoBmffWithoutPretendingMetadataWasExtracted() {
