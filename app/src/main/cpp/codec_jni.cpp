@@ -193,7 +193,8 @@ JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
-        jboolean hasAlpha, jint colorPrimaries, jint transfer, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jboolean hasAlpha, jint colorPrimaries, jint transfer, jint matrixCoefficients,
+        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
@@ -205,8 +206,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
     image->colorPrimaries = static_cast<avifColorPrimaries>(colorPrimaries);
     image->transferCharacteristics = static_cast<avifTransferCharacteristics>(transfer);
     image->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY
-                                         : AVIF_MATRIX_COEFFICIENTS_BT709;
-    image->yuvRange = AVIF_RANGE_FULL;
+                                         : static_cast<avifMatrixCoefficients>(matrixCoefficients);
+    image->yuvRange = fullRange ? AVIF_RANGE_FULL : AVIF_RANGE_LIMITED;
 
     avifRGBImage rgb;
     avifRGBImageSetDefaults(&rgb, image);
@@ -250,6 +251,79 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
         error = std::string("AVIF encode failed: ") + avifResultToString(res);
     } else if (!WriteFile(ToStd(env, jOutPath), out.data, out.size)) {
         error = "Could not write AVIF output file";
+    }
+    avifRWDataFree(&out);
+    avifEncoderDestroy(enc);
+    avifImageDestroy(image);
+    return error.empty() ? nullptr : Err(env, error);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
+        JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
+        jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
+        jboolean hasAlpha, jint colorPrimaries, jint transfer, jint matrixCoefficients,
+        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+    if (lossless) return Err(env, "The F16 AVIF path is currently 10/12-bit output, not mathematically lossless. Use JPEG XL for the F16 lossless path.");
+    if (depth != 10 && depth != 12) return Err(env, "F16 AVIF output depth must be 10 or 12 bits.");
+
+    LockedF16Bitmap bm(env, bitmap);
+    if (!bm.ok) return Err(env, bm.error);
+
+    const uint32_t w = bm.info.width, h = bm.info.height;
+    avifImage* image = avifImageCreate(
+        w, h, static_cast<uint32_t>(depth),
+        yuv444 ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420);
+    if (!image) return Err(env, "avifImageCreate failed for F16 input");
+
+    image->colorPrimaries = static_cast<avifColorPrimaries>(colorPrimaries);
+    image->transferCharacteristics = static_cast<avifTransferCharacteristics>(transfer);
+    image->matrixCoefficients = static_cast<avifMatrixCoefficients>(matrixCoefficients);
+    image->yuvRange = fullRange ? AVIF_RANGE_FULL : AVIF_RANGE_LIMITED;
+
+    avifRGBImage rgb;
+    avifRGBImageSetDefaults(&rgb, image);
+    rgb.format = AVIF_RGB_FORMAT_RGBA;
+    rgb.depth = 16;
+    rgb.isFloat = AVIF_TRUE;
+    rgb.pixels = static_cast<uint8_t*>(bm.pixels);
+    rgb.rowBytes = bm.info.stride;
+    rgb.ignoreAlpha = hasAlpha ? AVIF_FALSE : AVIF_TRUE;
+    rgb.alphaPremultiplied = hasAlpha ? AVIF_TRUE : AVIF_FALSE;
+
+    avifResult res = avifImageRGBToYUV(image, &rgb);
+    bm.Unlock();
+    if (res != AVIF_RESULT_OK) {
+        std::string m = std::string("F16 RGB->YUV failed: ") + avifResultToString(res);
+        avifImageDestroy(image);
+        return Err(env, m);
+    }
+
+    std::vector<uint8_t> exif = ToVector(env, jExif);
+    std::vector<uint8_t> icc = ToVector(env, jIcc);
+    std::vector<uint8_t> xmp = ToVector(env, jXmp);
+    if (!exif.empty()) avifImageSetMetadataExif(image, exif.data(), exif.size());
+    if (!icc.empty()) avifImageSetProfileICC(image, icc.data(), icc.size());
+    if (!xmp.empty()) avifImageSetMetadataXMP(image, xmp.data(), xmp.size());
+
+    avifEncoder* enc = avifEncoderCreate();
+    if (!enc) {
+        avifImageDestroy(image);
+        return Err(env, "avifEncoderCreate failed for F16 input");
+    }
+    enc->quality = quality;
+    enc->qualityAlpha = quality;
+    enc->speed = speed;
+    enc->maxThreads = threads > 0 ? threads : 1;
+    enc->autoTiling = AVIF_TRUE;
+
+    avifRWData out = AVIF_DATA_EMPTY;
+    res = avifEncoderWrite(enc, image, &out);
+    std::string error;
+    if (res != AVIF_RESULT_OK) {
+        error = std::string("F16 AVIF encode failed: ") + avifResultToString(res);
+    } else if (!WriteFile(ToStd(env, jOutPath), out.data, out.size)) {
+        error = "Could not write F16 AVIF output file";
     }
     avifRWDataFree(&out);
     avifEncoderDestroy(enc);
