@@ -52,7 +52,7 @@ class UniversalMetadataReaderTest {
     }
 
     @Test fun rejectsMalformedPngXmpInternationalTextFields() {
-        val keyword = "XML:com.adobe.xmp\\u0000".toByteArray()
+        val keyword = "XML:com.adobe.xmp\u0000".toByteArray()
         val xmp = "<x:xmpmeta/>".toByteArray()
         val missingLanguageTerminator = keyword + byteArrayOf(0, 0) + "en-US".toByteArray() + xmp
         val invalidCompressionFlag = keyword + byteArrayOf(2, 0, 0, 0, 0) + xmp
