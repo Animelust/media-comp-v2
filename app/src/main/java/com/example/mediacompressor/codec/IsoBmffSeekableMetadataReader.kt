@@ -93,7 +93,7 @@ internal object IsoBmffSeekableMetadataReader {
 
         var icc: ByteArray? = null
         var hdr = HdrSignalling()
-        var gainMap = false
+        var gainMap = infos.values.any { it.type == "tmap" }
         for (index in primary?.let { associations[it] }.orEmpty()) {
             if (index !in 1..properties.size) continue
             val (kind, data) = properties[index - 1]
