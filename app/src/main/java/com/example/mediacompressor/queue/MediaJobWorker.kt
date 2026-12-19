@@ -112,7 +112,10 @@ class MediaJobWorker(
             val savedName = "${safeBase}_${suffix}.$ext"
             val bytes = actualOutput.length()
             val uri = withContext(NonCancellable + Dispatchers.IO) {
-                MediaSaver.saveToDownloads(applicationContext, actualOutput, savedName, mime)
+                MediaSaver.saveToDownloads(applicationContext, actualOutput, savedName, mime).also {
+                    // Store the URI before returning across the cancellable dispatcher boundary.
+                    publishedUri = it
+                }
             }
             publishedUri = uri
 
