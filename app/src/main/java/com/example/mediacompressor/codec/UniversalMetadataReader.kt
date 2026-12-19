@@ -63,12 +63,12 @@ object UniversalMetadataReader {
                     hdr = HdrSignalling(hasGainMap = it.hasHdrGainMap)) }
         }
         if (prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE)) {
-            val stream = if (input.markSupported()) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input)
+            val stream = if (markable) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input)
             return readPng(stream)
         }
         if (prefix.size >= 12 && prefix.copyOfRange(0, 4).contentEquals("RIFF".toByteArray()) &&
             prefix.copyOfRange(8, 12).contentEquals("WEBP".toByteArray())) {
-            val stream = if (input.markSupported()) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input)
+            val stream = if (markable) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input)
             return readWebp(stream)
         }
         if (prefix.size >= 12 && prefix.copyOfRange(4, 8).contentEquals("ftyp".toByteArray())) {
