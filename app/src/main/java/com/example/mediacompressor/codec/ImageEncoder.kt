@@ -73,7 +73,7 @@ class ImageEncoder(private val context: Context) {
             val pixels = info.size.width.toLong() * info.size.height.toLong()
             // Native AVIF/JXL paths allocate additional full-frame buffers. Reject oversized inputs
             // before allocation instead of risking an app-process OOM on high-resolution camera shots.
-            val safePixels = (Runtime.getRuntime().maxMemory() / 16L).coerceAtLeast(8_000_000L)
+            val safePixels = (Runtime.getRuntime().maxMemory() / 16L).coerceAtLeast(2_000_000L)
             require(pixels <= safePixels) {
                 "Image is ${info.size.width}×${info.size.height} (${pixels / 1_000_000} MP). " +
                     "This build's full-resolution encoder is limited to about ${safePixels / 1_000_000} MP on this device. " +
