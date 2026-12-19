@@ -68,8 +68,8 @@ class ImageEncoder(private val context: Context) {
                 ImageFormat.AVIF -> {
                     val p = Presets.avif(quality)
                     val sourceColorSpace = bitmap.colorSpace
-                    val sourceIsPq = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
-                    val sourceIsHlg = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val sourceIsPq = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+                    val sourceIsHlg = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                     val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
                     val hasSupportedBuiltInProfile =
@@ -152,8 +152,8 @@ class ImageEncoder(private val context: Context) {
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
                     val sourceColorSpace = bitmap.colorSpace
-                    val sourceIsPq = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
-                    val sourceIsHlg = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val sourceIsPq = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+                    val sourceIsHlg = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                     val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
                     val hasSupportedBuiltInProfile =
@@ -293,9 +293,12 @@ class ImageEncoder(private val context: Context) {
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
-            val hdrPq = ColorSpace.get(ColorSpace.Named.BT2020_PQ)
-            val hdrHlg = ColorSpace.get(ColorSpace.Named.BT2020_HLG)
-            val sourceIsHdr = cs == hdrPq || cs == hdrHlg
+            // These named transfer spaces were added in API 34. Keep their enum
+            // references behind the SDK check because the app still supports API 29+.
+            val sourceIsHdr = Build.VERSION.SDK_INT >= 34 && (
+                cs == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
+                    cs == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                )
             require(!sourceIsHdr || Build.VERSION.SDK_INT >= 28) {
                 "This Android version cannot reliably request an HDR-preserving ImageDecoder output. Conversion stopped."
             }
