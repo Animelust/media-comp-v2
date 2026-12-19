@@ -97,4 +97,15 @@ class IsoBmffItemExtentResolverTest {
             assertTrue(expected.message!!.contains("media-data region"))
         }
     }
+
+    @Test fun zeroLengthSingleMdatExtentStopsAtMdatBoundary() = withSource { source ->
+        val result = IsoBmffItemExtentResolver.extract(
+            source,
+            IsoBmffItemExtentResolver.Location(0, 0, 0,
+                listOf(IsoBmffItemExtentResolver.Extent(null, 12, 0))),
+            listOf(IsoBmffItemExtentResolver.Range(8, 10)),
+            null,
+        )
+        assertArrayEquals("cdefgh".toByteArray(), result)
+    }
 }
