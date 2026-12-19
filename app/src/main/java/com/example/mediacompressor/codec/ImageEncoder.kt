@@ -7,7 +7,6 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.PowerManager
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.heifwriter.HeifWriter
 import java.io.File
 import java.io.FileInputStream
@@ -160,7 +159,7 @@ class ImageEncoder(private val context: Context) {
             require(!sourceIsHdr || Build.VERSION.SDK_INT >= 28) {
                 "This Android version cannot reliably request an HDR-preserving ImageDecoder output. Conversion stopped."
             }
-            require(forceSrgb || preserveSourceColor || !sourceIsHdr) {
+            require(preserveSourceColor || !sourceIsHdr) {
                 "This image uses an HDR transfer function (PQ/HLG). Select JPEG XL for the high-precision path; AVIF HDR encoding is not available yet."
             }
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
