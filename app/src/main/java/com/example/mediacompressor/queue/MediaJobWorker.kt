@@ -31,6 +31,7 @@ class MediaJobWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     private val dao = QueueDatabase.get(appContext).jobs()
+    private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
@@ -74,7 +75,7 @@ class MediaJobWorker(
             if (job.isVideo) {
                 VideoEncoder(applicationContext).encode(source, videoCodec, quality, output) { value ->
                     setProgressAsync(Data.Builder().putFloat(KEY_PROGRESS, value.coerceIn(0f, 1f)).build())
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { dao.updateProgress(id, value.coerceIn(0f, 1f)) }
+                    progressScope.launch { dao.updateProgress(id, value.coerceIn(0f, 1f)) }
                 }
             } else {
                 withContext(Dispatchers.Default) {
