@@ -88,6 +88,29 @@ class IsoBmffSeekableMetadataReaderTest {
             Files.deleteIfExists(file)
         }
     }
+    @Test fun detectsIso21496TmapItemWithoutAuxiliaryAuxCProperty() {
+        fun u16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
+        fun u32(v: Long) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+        fun box(type: String, data: ByteArray) = u32((data.size + 8).toLong()) + type.toByteArray() + data
+        val pitm = box("pitm", byteArrayOf(0,0,0,0) + u16(1))
+        val tmap = box("infe", byteArrayOf(2,0,0,0) + u16(2) + byteArrayOf(0,0) +
+            "tmap".toByteArray() + byteArrayOf(0))
+        val iinf = box("iinf", byteArrayOf(0,0,0,0) + u16(1) + tmap)
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + iinf)
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val fileBytes = ftyp + meta
+        val file = Files.createTempFile("heif-tmap", ".avif")
+        try {
+            Files.write(file, fileBytes)
+            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+                val result = UniversalMetadataReader.readSeekable(SeekableImageSource(channel))
+                assertTrue(result.hdr.hasGainMap)
+            }
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
     @Test fun extractsXmpFromIdatUsingConstructionMethodOne() {
         val xmp = "<xmp>idat</xmp>".toByteArray()
         fun u16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
