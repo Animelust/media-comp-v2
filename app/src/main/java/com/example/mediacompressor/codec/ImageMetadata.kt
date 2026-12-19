@@ -1,6 +1,9 @@
 package com.example.mediacompressor.codec
 
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -17,44 +20,43 @@ data class ImageMetadata(
     } == true
 
     companion object {
+        /** Reads only JPEG header segments; the compressed pixel stream is never buffered. */
         fun fromJpeg(input: InputStream): ImageMetadata {
             var exif: ByteArray? = null
             var xmp: ByteArray? = null
             val iccParts = sortedMapOf<Int, ByteArray>()
             var iccTotal = 0
-            val bytes = input.readBytes()
-            if (bytes.size < 4 || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) {
-                return ImageMetadata()
-            }
+            val stream = DataInputStream(BufferedInputStream(input))
+            try {
+                if (stream.readUnsignedShort() != 0xFFD8) return ImageMetadata()
+                while (true) {
+                    var prefix = stream.read()
+                    while (prefix >= 0 && prefix != 0xFF) prefix = stream.read()
+                    if (prefix < 0) break
+                    var marker = stream.read()
+                    while (marker == 0xFF) marker = stream.read()
+                    if (marker < 0 || marker == 0xDA || marker == 0xD9) break
+                    if (marker == 0x01 || marker in 0xD0..0xD7) continue
+                    val length = stream.readUnsignedShort() - 2
+                    if (length < 0) break
+                    val payload = ByteArray(length)
+                    stream.readFully(payload)
 
-            var pos = 2
-            while (pos + 4 <= bytes.size) {
-                if (bytes[pos] != 0xFF.toByte()) break
-                while (pos < bytes.size && bytes[pos] == 0xFF.toByte()) pos++
-                if (pos >= bytes.size) break
-                val marker = bytes[pos++].toInt() and 0xFF
-                if (marker == 0xDA || marker == 0xD9) break
-                if (marker == 0x01 || marker in 0xD0..0xD7) continue
-                if (pos + 2 > bytes.size) break
-                val length = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
-                pos += 2
-                val payloadLength = length - 2
-                if (payloadLength < 0 || pos + payloadLength > bytes.size) break
-                val payload = bytes.copyOfRange(pos, pos + payloadLength)
-                pos += payloadLength
-
-                if (marker == 0xE1 && payload.startsWith(EXIF_ID) && exif == null) {
-                    exif = ExifUtil.withOrientationReset(payload.copyOfRange(EXIF_ID.size, payload.size))
-                } else if (marker == 0xE1 && payload.startsWith(XMP_ID) && xmp == null) {
-                    xmp = payload.copyOfRange(XMP_ID.size, payload.size)
-                } else if (marker == 0xE2 && payload.startsWith(ICC_ID) && payload.size >= ICC_ID.size + 2) {
-                    val sequence = payload[ICC_ID.size].toInt() and 0xFF
-                    val total = payload[ICC_ID.size + 1].toInt() and 0xFF
-                    if (sequence in 1..total && total > 0 && (iccTotal == 0 || iccTotal == total)) {
-                        iccTotal = total
-                        iccParts[sequence] = payload.copyOfRange(ICC_ID.size + 2, payload.size)
+                    if (marker == 0xE1 && payload.startsWith(EXIF_ID) && exif == null) {
+                        exif = ExifUtil.withOrientationReset(payload.copyOfRange(EXIF_ID.size, payload.size))
+                    } else if (marker == 0xE1 && payload.startsWith(XMP_ID) && xmp == null) {
+                        xmp = payload.copyOfRange(XMP_ID.size, payload.size)
+                    } else if (marker == 0xE2 && payload.startsWith(ICC_ID) && payload.size >= ICC_ID.size + 2) {
+                        val sequence = payload[ICC_ID.size].toInt() and 0xFF
+                        val total = payload[ICC_ID.size + 1].toInt() and 0xFF
+                        if (sequence in 1..total && total > 0 && (iccTotal == 0 || iccTotal == total)) {
+                            iccTotal = total
+                            iccParts[sequence] = payload.copyOfRange(ICC_ID.size + 2, payload.size)
+                        }
                     }
                 }
+            } catch (_: IOException) {
+                // A truncated header yields only metadata segments that were read completely.
             }
 
             val icc = if (iccTotal > 0 && iccParts.size == iccTotal) {
