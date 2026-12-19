@@ -12,6 +12,10 @@ data class ImageMetadata(
     val iccProfile: ByteArray? = null,
     val xmp: ByteArray? = null,
 ) {
+    val hasHdrGainMap: Boolean get() = xmp?.toString(Charsets.UTF_8)?.let {
+        it.contains("hdrgm:", ignoreCase = true) || it.contains("GainMap", ignoreCase = true)
+    } == true
+ {
     companion object {
         fun fromJpeg(input: InputStream): ImageMetadata {
             var exif: ByteArray? = null
