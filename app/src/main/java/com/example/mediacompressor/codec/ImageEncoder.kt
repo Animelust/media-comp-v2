@@ -141,6 +141,9 @@ class ImageEncoder(private val context: Context) {
                             bitmap, out.absolutePath, p.quality, p.speed, p.yuv444, p.depth, p.lossless,
                             hasAlpha, outputPrimaries, outputTransfer, outputMatrix, fullRange,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                            metadata.hdr.maxContentLightLevel ?: 0,
+                            metadata.hdr.maxFrameAverageLightLevel ?: 0,
+                            metadata.hdr.masteringDisplayMetadata,
                         )?.let { error(it) }
                     } else {
                         require(!isHdr) {
@@ -150,6 +153,9 @@ class ImageEncoder(private val context: Context) {
                             bitmap, out.absolutePath, p.quality, p.speed, p.yuv444, p.depth, p.lossless,
                             hasAlpha, outputPrimaries, outputTransfer, outputMatrix, fullRange,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                            metadata.hdr.maxContentLightLevel ?: 0,
+                            metadata.hdr.maxFrameAverageLightLevel ?: 0,
+                            metadata.hdr.masteringDisplayMetadata,
                         )?.let { error(it) }
                     }
                 }
@@ -221,12 +227,16 @@ class ImageEncoder(private val context: Context) {
                             bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
                             outputPrimaries, outputTransfer,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                            metadata.hdr.maxContentLightLevel ?: 0,
+                            metadata.hdr.masteringDisplayMetadata,
                         )?.let { error(it) }
                     } else {
                         NativeCodecs.encodeJxl(
                             bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
                             outputPrimaries, outputTransfer,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                            metadata.hdr.maxContentLightLevel ?: 0,
+                            metadata.hdr.masteringDisplayMetadata,
                         )?.let { error(it) }
                     }
                 }
