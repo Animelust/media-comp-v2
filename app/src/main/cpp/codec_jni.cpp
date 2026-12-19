@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
@@ -248,16 +249,12 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (pixelCount > std::numeric_limits<size_t>::max() / channels)
         return Err(env, "RGBA_8888 bitmap is too large to encode safely");
-    std::vector<uint8_t> packed;
-    try {
-        packed.resize(pixelCount * channels);
-    } catch (const std::bad_alloc&) {
-        return Err(env, "Not enough memory for the JPEG XL working buffer");
-    }
+    std::unique_ptr<uint8_t[]> packed(new (std::nothrow) uint8_t[pixelCount * channels]);
+    if (!packed) return Err(env, "Not enough memory for the JPEG XL working buffer");
     const uint8_t* src = static_cast<const uint8_t*>(bm.pixels);
     for (uint32_t y = 0; y < h; ++y) {
         const uint8_t* row = src + static_cast<size_t>(y) * bm.info.stride;
-        uint8_t* dst = packed.data() + static_cast<size_t>(y) * w * channels;
+        uint8_t* dst = packed.get() + static_cast<size_t>(y) * w * channels;
         if (hasAlpha) {
             memcpy(dst, row, static_cast<size_t>(w) * 4);
         } else {
@@ -330,7 +327,7 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     }
 
     JxlPixelFormat pf = {channels, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
-    if (JxlEncoderAddImageFrame(fs, &pf, packed.data(), packed.size()) != JXL_ENC_SUCCESS)
+    if (JxlEncoderAddImageFrame(fs, &pf, packed.get(), pixelCount * channels) != JXL_ENC_SUCCESS)
         return fail("AddImageFrame failed");
 
     if (!exif.empty()) {
@@ -369,17 +366,13 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
     const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (pixelCount > std::numeric_limits<size_t>::max() / channels)
         return Err(env, "RGBA_F16 bitmap is too large to encode safely");
-    std::vector<uint16_t> packed;
-    try {
-        packed.resize(pixelCount * channels);
-    } catch (const std::bad_alloc&) {
-        return Err(env, "Not enough memory for the JPEG XL F16 working buffer");
-    }
+    std::unique_ptr<uint16_t[]> packed(new (std::nothrow) uint16_t[pixelCount * channels]);
+    if (!packed) return Err(env, "Not enough memory for the JPEG XL F16 working buffer");
     const auto* src = static_cast<const uint8_t*>(bm.pixels);
     bool containsNonFiniteSample = false;
     for (uint32_t y = 0; y < h; ++y) {
         const auto* row = reinterpret_cast<const uint16_t*>(src + static_cast<size_t>(y) * bm.info.stride);
-        auto* dst = packed.data() + static_cast<size_t>(y) * w * channels;
+        auto* dst = packed.get() + static_cast<size_t>(y) * w * channels;
         for (uint32_t x = 0; x < w; ++x) {
             const uint16_t* pixel = row + static_cast<size_t>(x) * 4;
             // IEEE-754 binary16 uses an all-ones exponent for NaN and infinity.
@@ -459,7 +452,7 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
         if (JxlEncoderSetFrameDistance(fs, distance) != JXL_ENC_SUCCESS) return fail("SetFrameDistance failed");
     }
     JxlPixelFormat pf = {channels, JXL_TYPE_FLOAT16, JXL_NATIVE_ENDIAN, 0};
-    if (JxlEncoderAddImageFrame(fs, &pf, packed.data(), packed.size() * sizeof(uint16_t)) != JXL_ENC_SUCCESS)
+    if (JxlEncoderAddImageFrame(fs, &pf, packed.get(), pixelCount * channels * sizeof(uint16_t)) != JXL_ENC_SUCCESS)
         return fail("AddImageFrame failed");
 
     if (!exif.empty()) {
