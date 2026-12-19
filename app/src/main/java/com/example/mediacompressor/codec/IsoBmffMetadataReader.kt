@@ -67,13 +67,15 @@ internal object IsoBmffMetadataReader {
         var primaryId: Long? = null
         val propertyBoxes = mutableListOf<Pair<String, ByteArray>>()
         val associations = mutableMapOf<Long, MutableList<Int>>()
+        val primaryAuxiliaryItems = linkedSetOf<Long>()
         while (meta.remaining >= 8) {
             val box = meta.nextBox() ?: break
             when (box.type) {
                 "pitm" -> primaryId = parsePrimaryItem(box.payload)
                 "ipco" -> parsePropertyContainer(box.payload, propertyBoxes, warnings)
                 "ipma" -> parseAssociations(box.payload, associations, warnings)
-                // iref/iloc/infe are intentionally not treated as property payloads.
+                "iref" -> parseItemReferences(box.payload, primaryId, primaryAuxiliaryItems, warnings)
+                // iloc/infe are intentionally deferred until bounded item-extent resolution exists.
             }
         }
 
@@ -98,16 +100,55 @@ internal object IsoBmffMetadataReader {
             }
         }
 
-        // Also scan auxiliary type properties across the property container: gain-map properties
-        // are associated with auxiliary items rather than the primary item in many files.
-        for ((type, payload) in propertyBoxes) if (type == "auxC") {
-            val text = payload.toString(Charsets.US_ASCII)
-            if (text.contains("gainmap", true) || text.contains("gain-map", true) ||
-                text.contains("hdrgain", true)) gainMap = true
+        // auxl references point from an auxiliary item to its master image.
+        for (auxiliaryId in primaryAuxiliaryItems) {
+            for (index in associations[auxiliaryId].orEmpty()) {
+                if (index <= 0 || index > propertyBoxes.size) continue
+                val (type, payload) = propertyBoxes[index - 1]
+                if (type != "auxC") continue
+                val text = payload.toString(Charsets.US_ASCII)
+                if (text.contains("gainmap", true) || text.contains("gain-map", true) ||
+                    text.contains("hdrgain", true)) gainMap = true
+            }
         }
         if (primaryId == null) warnings += "Primary item id (pitm) was not found; colour properties could not be associated reliably."
         warnings += "HEIF/AVIF Exif and XMP item payload extraction is not implemented; iloc extents and iref relationships are not copied."
         return ContainerMetadata(format, iccProfile = icc, hdr = hdr.copy(hasGainMap = gainMap), warnings = warnings)
+    }
+
+    /**
+     * Parse iref auxiliary-to-master links. For auxl, from_item_ID is the
+     * auxiliary image and each to_item_ID is its master image.
+     */
+    private fun parseItemReferences(
+        payload: ByteArray,
+        primaryItemId: Long?,
+        primaryAuxiliaryItems: MutableSet<Long>,
+        warnings: MutableList<String>
+    ) {
+        try {
+            val c = BoxCursor(payload)
+            val version = c.u8()
+            c.skip(3)
+            if (version !in 0..1) {
+                warnings += "Unsupported iref version."
+                return
+            }
+            while (c.remaining >= 8) {
+                val reference = c.nextBox() ?: break
+                if (reference.type != "auxl") continue
+                val r = BoxCursor(reference.payload)
+                val fromId = if (version == 0) r.u16().toLong() else r.u32()
+                val count = r.u16()
+                require(count <= 1024)
+                repeat(count) {
+                    val toId = if (version == 0) r.u16().toLong() else r.u32()
+                    if (primaryItemId != null && toId == primaryItemId) primaryAuxiliaryItems += fromId
+                }
+            }
+        } catch (_: Exception) {
+            warnings += "Malformed or truncated iref auxiliary references."
+        }
     }
 
     private fun parsePrimaryItem(payload: ByteArray): Long? = try {
