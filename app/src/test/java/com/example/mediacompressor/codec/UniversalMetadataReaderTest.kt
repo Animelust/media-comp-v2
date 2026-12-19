@@ -74,8 +74,6 @@ class UniversalMetadataReaderTest {
     private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
         write(le32(data.size)); write(type.toByteArray()); write(data)
         if ((data.size and 1) != 0) write(0)
-        val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
-        write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
     }
     private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray, unused: Unit = Unit) = chunk(type, data)
     private fun le32(v: Int) = byteArrayOf(v.toByte(), (v ushr 8).toByte(), (v ushr 16).toByte(), (v ushr 24).toByte())
