@@ -40,7 +40,7 @@ class ImageEncoder(private val context: Context) {
         val metadata = readSourceMetadata(src)
 
         require(!metadata.hdr.hasGainMap) {
-            "This source contains HDR gain-map metadata. The current pixel pipeline cannot preserve the auxiliary image, so conversion was stopped to avoid silently flattening it."
+            "This source contains HDR gain-map metadata or an unresolved extended-XMP reference. The current pixel pipeline cannot prove that its auxiliary image is preserved, so conversion was stopped rather than risk flattening HDR."
         }
         val signalledHdr = metadata.hdr.cicpTransfer == 16 || metadata.hdr.cicpTransfer == 18
         require(!signalledHdr || format == ImageFormat.JXL || format == ImageFormat.AVIF) {
