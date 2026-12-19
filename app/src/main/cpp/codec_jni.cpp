@@ -302,6 +302,122 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
 }
 
 // ---------------------------------------------------------------------------------------
+// High-precision RGBA_F16 -> JPEG XL. Input channels are IEEE-754 binary16.
+// ---------------------------------------------------------------------------------------
+JNIEXPORT jstring JNICALL
+Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
+        JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
+        jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
+        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+    AndroidBitmapInfo info{};
+    void* pixels = nullptr;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS)
+        return Err(env, "AndroidBitmap_getInfo failed for RGBA_F16");
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_F16)
+        return Err(env, "High-precision JPEG XL requires an RGBA_F16 bitmap");
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
+        return Err(env, "Could not lock RGBA_F16 pixels");
+
+    const uint32_t w = info.width, h = info.height;
+    const uint32_t channels = hasAlpha ? 4 : 3;
+    std::vector<uint16_t> packed(static_cast<size_t>(w) * h * channels);
+    const auto* src = static_cast<const uint8_t*>(pixels);
+    for (uint32_t y = 0; y < h; ++y) {
+        const auto* row = reinterpret_cast<const uint16_t*>(src + static_cast<size_t>(y) * info.stride);
+        auto* dst = packed.data() + static_cast<size_t>(y) * w * channels;
+        if (hasAlpha) {
+            memcpy(dst, row, static_cast<size_t>(w) * 8);
+        } else {
+            for (uint32_t x = 0; x < w; ++x) {
+                dst[x * 3] = row[x * 4];
+                dst[x * 3 + 1] = row[x * 4 + 1];
+                dst[x * 3 + 2] = row[x * 4 + 2];
+            }
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+
+    JxlEncoder* enc = JxlEncoderCreate(nullptr);
+    if (!enc) return Err(env, "JxlEncoderCreate failed");
+    auto runner = JxlResizableParallelRunnerMake(nullptr);
+    if (!runner) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlResizableParallelRunnerMake failed");
+    }
+    const int suggested = JxlResizableParallelRunnerSuggestThreads(w, h);
+    JxlResizableParallelRunnerSetThreads(runner.get(), threads > 0 ? threads : suggested);
+    if (JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get()) != JXL_ENC_SUCCESS) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlEncoderSetParallelRunner failed");
+    }
+    auto fail = [&](const char* what) {
+        JxlEncoderDestroy(enc);
+        return Err(env, std::string("JPEG XL F16: ") + what);
+    };
+
+    std::vector<uint8_t> exif = ToVector(env, jExif);
+    std::vector<uint8_t> icc = ToVector(env, jIcc);
+    std::vector<uint8_t> xmp = ToVector(env, jXmp);
+    if ((!exif.empty() || !xmp.empty()) && JxlEncoderUseBoxes(enc) != JXL_ENC_SUCCESS)
+        return fail("UseBoxes failed");
+
+    JxlBasicInfo basic;
+    JxlEncoderInitBasicInfo(&basic);
+    basic.xsize = w;
+    basic.ysize = h;
+    basic.bits_per_sample = 16;
+    basic.exponent_bits_per_sample = 5;
+    basic.uses_original_profile = JXL_TRUE;
+    basic.num_color_channels = 3;
+    if (hasAlpha) {
+        basic.num_extra_channels = 1;
+        basic.alpha_bits = 16;
+        basic.alpha_exponent_bits = 5;
+        basic.alpha_premultiplied = JXL_TRUE;
+    }
+    if (JxlEncoderSetBasicInfo(enc, &basic) != JXL_ENC_SUCCESS) return fail("SetBasicInfo failed");
+    if (!icc.empty()) {
+        if (JxlEncoderSetICCProfile(enc, icc.data(), icc.size()) != JXL_ENC_SUCCESS)
+            return fail("SetICCProfile failed");
+    } else {
+        JxlColorEncoding color;
+        JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+        if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS)
+            return fail("SetColorEncoding failed");
+    }
+
+    JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
+    if (!fs) return fail("FrameSettingsCreate failed");
+    if (JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort) != JXL_ENC_SUCCESS)
+        return fail("setting effort failed");
+    if (lossless) {
+        if (JxlEncoderSetFrameLossless(fs, JXL_TRUE) != JXL_ENC_SUCCESS) return fail("SetFrameLossless failed");
+    } else {
+        if (JxlEncoderSetFrameDistance(fs, distance) != JXL_ENC_SUCCESS) return fail("SetFrameDistance failed");
+    }
+    JxlPixelFormat pf = {channels, JXL_TYPE_FLOAT16, JXL_NATIVE_ENDIAN, 0};
+    if (JxlEncoderAddImageFrame(fs, &pf, packed.data(), packed.size() * sizeof(uint16_t)) != JXL_ENC_SUCCESS)
+        return fail("AddImageFrame failed");
+
+    if (!exif.empty()) {
+        std::vector<uint8_t> box(4 + exif.size(), 0);
+        memcpy(box.data() + 4, exif.data(), exif.size());
+        if (JxlEncoderAddBox(enc, "Exif", box.data(), box.size(), JXL_TRUE) != JXL_ENC_SUCCESS)
+            return fail("AddBox(Exif) failed");
+    }
+    if (!xmp.empty() && JxlEncoderAddBox(enc, "xml ", xmp.data(), xmp.size(), JXL_TRUE) != JXL_ENC_SUCCESS)
+        return fail("AddBox(xml) failed");
+    JxlEncoderCloseInput(enc);
+
+    std::vector<uint8_t> out;
+    if (!DrainJxl(enc, &out)) return fail("ProcessOutput failed");
+    JxlEncoderDestroy(enc);
+    if (!WriteFile(ToStd(env, jOutPath), out.data(), out.size()))
+        return Err(env, "Could not write JPEG XL output file");
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------
 // JPEG -> JPEG XL, reversible (the original JPEG can be rebuilt bit-for-bit)
 // ---------------------------------------------------------------------------------------
 JNIEXPORT jstring JNICALL
