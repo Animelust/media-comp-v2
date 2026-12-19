@@ -166,4 +166,6 @@ The JPEG XL path now has a separate JNI entry point for Android `RGBA_F16` bitma
 
 For sources that Android exposes as BT.2020 PQ/HLG, the app requests the source colour space from ImageDecoder and requires an F16 bitmap plus an extractable ICC profile. If either condition is missing, conversion stops rather than silently treating the pixels as SDR. This is a guarded first HDR-capable route, not a complete guarantee for every HDR container: ImageDecoder may not expose container mastering-display/content-light metadata or gain maps, and the current JPEG metadata reader does not parse HEIF/AVIF CICP or auxiliary images. Standard JPEG Ultra HDR gain-map XMP remains rejected.
 
+For any JPEG XL source colour space, the encoder now requires either an extractable ICC profile or one of the explicitly supported built-in sRGB/Display P3 profiles. Unsupported wide-gamut or transfer-function spaces are rejected instead of being mislabeled as sRGB. The F16 bridge also rejects NaN/infinity samples before handing them to libjxl.
+
 The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding path is claimed. The F16 JPEG XL path needs native compilation, sample round-trip tests, and real-device validation before it should be considered production-ready.
