@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -81,6 +83,43 @@ struct LockedBitmap {
     ~LockedBitmap() {
         if (ok) AndroidBitmap_unlockPixels(env, bitmap);
     }
+};
+
+struct LockedF16Bitmap {
+    JNIEnv* env;
+    jobject bitmap;
+    AndroidBitmapInfo info{};
+    void* pixels = nullptr;
+    bool ok = false;
+    std::string error;
+
+    LockedF16Bitmap(JNIEnv* e, jobject b) : env(e), bitmap(b) {
+        if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
+            error = "AndroidBitmap_getInfo failed for RGBA_F16";
+            return;
+        }
+        if (info.format != ANDROID_BITMAP_FORMAT_RGBA_F16) {
+            error = "High-precision JPEG XL requires an RGBA_F16 bitmap";
+            return;
+        }
+        if (info.width == 0 || info.height == 0 ||
+            static_cast<uint64_t>(info.stride) < static_cast<uint64_t>(info.width) * 8u) {
+            error = "RGBA_F16 bitmap dimensions or row stride are invalid";
+            return;
+        }
+        if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+            error = "Could not lock RGBA_F16 pixels";
+            return;
+        }
+        ok = true;
+    }
+    void Unlock() {
+        if (ok) {
+            AndroidBitmap_unlockPixels(env, bitmap);
+            ok = false;
+        }
+    }
+    ~LockedF16Bitmap() { Unlock(); }
 };
 
 std::vector<uint8_t> ToVector(JNIEnv* env, jbyteArray arr) {
@@ -309,22 +348,24 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha, jboolean displayP3,
         jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
-    AndroidBitmapInfo info{};
-    void* pixels = nullptr;
-    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS)
-        return Err(env, "AndroidBitmap_getInfo failed for RGBA_F16");
-    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_F16)
-        return Err(env, "High-precision JPEG XL requires an RGBA_F16 bitmap");
-    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
-        return Err(env, "Could not lock RGBA_F16 pixels");
+    LockedF16Bitmap bm(env, bitmap);
+    if (!bm.ok) return Err(env, bm.error);
 
-    const uint32_t w = info.width, h = info.height;
+    const uint32_t w = bm.info.width, h = bm.info.height;
     const uint32_t channels = hasAlpha ? 4 : 3;
-    std::vector<uint16_t> packed(static_cast<size_t>(w) * h * channels);
-    const auto* src = static_cast<const uint8_t*>(pixels);
+    const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (pixelCount > std::numeric_limits<size_t>::max() / channels)
+        return Err(env, "RGBA_F16 bitmap is too large to encode safely");
+    std::vector<uint16_t> packed;
+    try {
+        packed.resize(pixelCount * channels);
+    } catch (const std::bad_alloc&) {
+        return Err(env, "Not enough memory for the JPEG XL F16 working buffer");
+    }
+    const auto* src = static_cast<const uint8_t*>(bm.pixels);
     bool containsNonFiniteSample = false;
     for (uint32_t y = 0; y < h; ++y) {
-        const auto* row = reinterpret_cast<const uint16_t*>(src + static_cast<size_t>(y) * info.stride);
+        const auto* row = reinterpret_cast<const uint16_t*>(src + static_cast<size_t>(y) * bm.info.stride);
         auto* dst = packed.data() + static_cast<size_t>(y) * w * channels;
         for (uint32_t x = 0; x < w; ++x) {
             const uint16_t* pixel = row + static_cast<size_t>(x) * 4;
@@ -336,7 +377,7 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
             }
         }
     }
-    AndroidBitmap_unlockPixels(env, bitmap);
+    bm.Unlock();
     if (containsNonFiniteSample)
         return Err(env, "RGBA_F16 bitmap contains NaN or infinity; JPEG XL encoding was stopped");
 
