@@ -42,8 +42,8 @@ interface MediaJobDao {
     @Query("UPDATE media_jobs SET progress = :progress WHERE id = :id AND status = 'RUNNING'")
     suspend fun updateProgress(id: Long, progress: Float)
 
-    @Query("UPDATE media_jobs SET status = 'RUNNING', progress = 0, note = NULL, updatedAt = :now WHERE id = :id AND status = 'QUEUED'")
-    suspend fun claimQueued(id: Long, now: Long = System.currentTimeMillis()): Int
+    @Query("UPDATE media_jobs SET status = 'RUNNING', progress = 0, note = NULL, updatedAt = :now WHERE id = :id AND status IN ('QUEUED', 'RUNNING')")
+    suspend fun claimQueuedOrInterrupted(id: Long, now: Long = System.currentTimeMillis()): Int
 
     @Query("UPDATE media_jobs SET status = 'DONE', progress = 1, outputBytes = :outputBytes, outputUri = :outputUri, outputMime = :outputMime, note = :note, updatedAt = :now WHERE id = :id AND status = 'RUNNING'")
     suspend fun markDone(
