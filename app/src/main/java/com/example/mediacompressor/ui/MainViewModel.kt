@@ -36,6 +36,8 @@ data class MediaJob(
     val status: JobStatus = JobStatus.QUEUED,
     val progress: Float = 0f,
     val outputBytes: Long? = null,
+    val outputUri: Uri? = null,
+    val outputMime: String? = null,
     val note: String? = null,
 )
 
@@ -50,31 +52,35 @@ data class UiState(
 )
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
-
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
-
     private val imageEncoder = ImageEncoder(app)
     private val videoEncoder = VideoEncoder(app)
     private val ids = AtomicLong()
     private var runJob: Job? = null
 
-    init {
-        refreshVideoWarning()
-    }
+    init { refreshVideoWarning() }
 
     fun addMedia(uris: List<Uri>) {
-        val added = uris.map { uri ->
+        val added = uris.mapNotNull { uri ->
             val mime = app.contentResolver.getType(uri).orEmpty()
+            val isVideo = mime.startsWith("video/")
+            val isImage = mime.startsWith("image/")
+            if (!isVideo && !isImage) return@mapNotNull null
             MediaJob(
                 id = ids.incrementAndGet(),
                 uri = uri,
                 name = MediaSaver.displayName(app, uri),
-                isVideo = mime.startsWith("video/"),
+                isVideo = isVideo,
                 inputBytes = MediaSaver.size(app, uri),
             )
         }
         _state.update { it.copy(jobs = it.jobs + added) }
+    }
+
+    fun removeJob(id: Long) = _state.update { s ->
+        if (s.running && s.jobs.any { it.id == id && it.status == JobStatus.RUNNING }) s
+        else s.copy(jobs = s.jobs.filterNot { it.id == id })
     }
 
     fun clearFinished() = _state.update { s ->
@@ -84,6 +90,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setImageFormat(f: ImageFormat) = _state.update { it.copy(imageFormat = f) }
     fun setQuality(q: Quality) = _state.update { it.copy(quality = q) }
     fun setJxlLosslessJpeg(v: Boolean) = _state.update { it.copy(jxlLosslessJpeg = v) }
+
     fun setVideoCodec(c: VideoCodec) {
         _state.update { it.copy(videoCodec = c) }
         refreshVideoWarning()
@@ -102,13 +109,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun start() {
-        if (_state.value.running) return
+        if (_state.value.running || _state.value.jobs.none { it.status == JobStatus.QUEUED }) return
         _state.update { it.copy(running = true) }
         ContextCompat.startForegroundService(app, Intent(app, ProcessingService::class.java))
 
         runJob = viewModelScope.launch {
             try {
-                for (job in _state.value.jobs.filter { it.status == JobStatus.QUEUED }) {
+                val queuedIds = _state.value.jobs.filter { it.status == JobStatus.QUEUED }.map { it.id }
+                for (id in queuedIds) {
+                    val job = _state.value.jobs.firstOrNull { it.id == id && it.status == JobStatus.QUEUED }
+                        ?: continue
                     process(job)
                 }
             } finally {
@@ -127,38 +137,61 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun cancel() {
-        runJob?.cancel()
+    fun cancel() { runJob?.cancel() }
+
+    fun openOutput(job: MediaJob) {
+        val uri = job.outputUri ?: return
+        val mime = job.outputMime ?: return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { app.startActivity(intent) }.onFailure {
+            patch(job.id) { current -> current.copy(note = "Saved, but no installed app can open this format.") }
+        }
     }
 
     private suspend fun process(job: MediaJob) {
-        val s = _state.value
-        val (ext, mime) = if (job.isVideo) "mp4" to "video/mp4" else s.imageFormat.ext to s.imageFormat.mime
+        val settings = _state.value
+        val (ext, mime) = if (job.isVideo) "mp4" to "video/mp4"
+            else settings.imageFormat.ext to settings.imageFormat.mime
         val tmp = File(app.cacheDir, "out_${job.id}.$ext")
-        patch(job.id) { it.copy(status = JobStatus.RUNNING, progress = 0f) }
+        patch(job.id) { it.copy(status = JobStatus.RUNNING, progress = 0f, note = null) }
         try {
             if (job.isVideo) {
-                videoEncoder.encode(job.uri, s.videoCodec, s.quality, tmp) { p ->
-                    patch(job.id) { it.copy(progress = p) }
+                videoEncoder.encode(job.uri, settings.videoCodec, settings.quality, tmp) { progress ->
+                    patch(job.id) { it.copy(progress = progress.coerceIn(0f, 1f)) }
                 }
             } else {
                 withContext(Dispatchers.Default) {
-                    imageEncoder.encode(job.uri, s.imageFormat, s.quality, s.jxlLosslessJpeg, tmp)
+                    imageEncoder.encode(job.uri, settings.imageFormat, settings.quality, settings.jxlLosslessJpeg, tmp)
                 }
             }
-            val outName = job.name.substringBeforeLast('.') + "_" + (if (job.isVideo) s.videoCodec.name.lowercase() else s.imageFormat.name.lowercase()) + "." + ext
-            val outBytes = tmp.length()
-            withContext(Dispatchers.IO) { MediaSaver.saveToDownloads(app, tmp, outName, mime) }
+            check(tmp.isFile && tmp.length() > 0L) { "Encoder returned an empty output file." }
+            val suffix = if (job.isVideo) settings.videoCodec.name.lowercase()
+                else settings.imageFormat.name.lowercase()
+            val baseName = job.name.substringBeforeLast('.', job.name)
+            val outputName = "${baseName}_${suffix}.$ext"
+            val outputBytes = tmp.length()
+            val savedUri = withContext(Dispatchers.IO) {
+                MediaSaver.saveToDownloads(app, tmp, outputName, mime)
+            }
             val note = when {
-                job.inputBytes > 0 && outBytes >= job.inputBytes -> "Output is larger than the original; keep the original."
+                job.inputBytes > 0 && outputBytes >= job.inputBytes ->
+                    "Output is larger than the original. Keep the original."
                 else -> "Saved to Downloads/Compressed"
             }
-            patch(job.id) { it.copy(status = JobStatus.DONE, progress = 1f, outputBytes = outBytes, note = note) }
+            patch(job.id) {
+                it.copy(status = JobStatus.DONE, progress = 1f, outputBytes = outputBytes,
+                    outputUri = savedUri, outputMime = mime, note = note)
+            }
         } catch (e: CancellationException) {
             patch(job.id) { it.copy(status = JobStatus.CANCELLED, note = "Cancelled") }
             throw e
         } catch (t: Throwable) {
-            patch(job.id) { it.copy(status = JobStatus.FAILED, note = t.message ?: t.javaClass.simpleName) }
+            patch(job.id) {
+                it.copy(status = JobStatus.FAILED, note = t.message ?: t.javaClass.simpleName)
+            }
         } finally {
             tmp.delete()
         }

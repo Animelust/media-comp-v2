@@ -4,9 +4,21 @@ Re-encodes photos to **AVIF**, **JPEG XL** or **HEIC**, and videos to **H.265/HE
 near-lossless quality at a smaller size. Kotlin + Jetpack Compose UI, native C++ for the codecs that Android
 doesn't provide.
 
-> **Status: written but never compiled or run.** It was authored in an environment with no Android SDK/NDK,
-> so expect to fix some compile errors and tweak the native build script on first run. The riskiest parts are
-> listed under "Unverified" below.
+> **Status: prototype under active validation.** A feature branch adds a redesigned UI, queue handling improvements,
+> runtime encoder diagnostics, and large-image memory guards. GitHub Actions is configured to build pull requests,
+> but a successful build and physical-device test are still required before treating this as release-ready.
+
+## Samsung Galaxy S25 Ultra target
+
+The app is configured for 64-bit ARM (`arm64-v8a`), which is the relevant ABI for the S25 Ultra. It does not
+hard-code a Snapdragon encoder assumption: it queries Android's `MediaCodecList` at runtime and shows which
+HEVC / AV1 encoders the installed firmware exposes. Codec availability, supported dimensions and actual
+export speed can vary with One UI updates and thermal state.
+
+For high-resolution camera photos, the current native AVIF/JXL path still needs a full decoded bitmap and
+additional native frame buffers. The app now rejects inputs above a conservative runtime memory budget before
+decoding, rather than risking an out-of-memory process crash. This is a safety guard, not a tiled 200 MP encoder;
+use a lower-resolution source until a streaming/tiled pipeline is implemented.
 
 ## How each format is produced
 
@@ -47,6 +59,12 @@ the `com.arthenica.ffmpegkit` API. Upstream FFmpegKit was retired; community for
 `dev.ffmpegkit-maintained` on Maven Central), but I did not verify any fork's API, package name or encoder
 list. Only `src/main/ffmpeg/java/.../Av1SoftwareEngine.kt` touches it, so it is easy to adapt or replace.
 Software AV1 on a phone is very slow.
+
+## Validation still required
+
+- Run the GitHub Actions build on the current pull-request head and fix any compile/native-link errors it finds.
+- Install the generated debug APK on a Galaxy S25 Ultra and test AVIF, JPEG XL, HEIC, HEVC and AV1 independently.
+- Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata, cancellation and thermal throttling.
 
 ## Unverified (check these first)
 

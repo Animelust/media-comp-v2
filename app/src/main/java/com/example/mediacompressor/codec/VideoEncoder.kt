@@ -111,9 +111,12 @@ class VideoEncoder(private val context: Context) {
     /** bits/pixel/frame target, never above the source's own bitrate (don't inflate files). */
     private fun targetBitrate(info: VideoInfo, quality: Quality): Int {
         val pixelsPerSecond = info.width.toDouble() * info.height * info.fps
-        var target = (pixelsPerSecond * Presets.videoBitsPerPixel(quality)).toLong()
-        if (info.bitrate > 0) target = min(target, info.bitrate)
-        return max(target, 1_000_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val requested = (pixelsPerSecond * Presets.videoBitsPerPixel(quality)).toLong()
+        // Never raise a known low source bitrate: doing so increases size without restoring detail.
+        val minimum = 128_000L
+        val bounded = if (info.bitrate > 0) min(max(requested, minimum), info.bitrate)
+            else max(requested, 1_000_000L)
+        return bounded.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private suspend fun transcodeWithMediaCodec(

@@ -70,6 +70,15 @@ class ImageEncoder(private val context: Context) {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, src)) { decoder, info, _ ->
+            val pixels = info.size.width.toLong() * info.size.height.toLong()
+            // Native AVIF/JXL paths allocate additional full-frame buffers. Reject oversized inputs
+            // before allocation instead of risking an app-process OOM on high-resolution camera shots.
+            val safePixels = (Runtime.getRuntime().maxMemory() / 16L).coerceAtLeast(8_000_000L)
+            require(pixels <= safePixels) {
+                "Image is ${info.size.width}×${info.size.height} (${pixels / 1_000_000} MP). " +
+                    "This build's full-resolution encoder is limited to about ${safePixels / 1_000_000} MP on this device. " +
+                    "Use a lower-resolution source; the original was not changed."
+            }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
