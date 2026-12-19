@@ -32,10 +32,10 @@ class ImageMetadataTest {
 
     @Test
     fun assemblesOutOfOrderExtendedXmpChunksReferencedByStandardPacket() {
-        val extended = "<x:xmpmeta>hdrgm:Version=1.0</x:xmpmeta>".toByteArray()
+        val extended = extendedXmpPacket("1.0")
         val guid = md5Guid(extended)
         val split = extended.size / 2
-        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val standard = standardXmpPacket(guid)
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
             segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
@@ -46,15 +46,18 @@ class ImageMetadataTest {
 
         val metadata = ImageMetadata.fromJpeg(jpeg.inputStream())
 
-        assertArrayEquals(extended, metadata.xmp)
+        val merged = metadata.xmp?.toString(Charsets.UTF_8).orEmpty()
+        assertTrue(merged.contains("dc:title"))
+        assertTrue(merged.contains("hdrgm:Version"))
+        assertTrue(!merged.contains("HasExtendedXMP"))
         assertTrue(metadata.hasHdrGainMap)
     }
 
     @Test
     fun fallsBackToStandardXmpWhenExtendedPacketIsIncomplete() {
-        val extended = "<x:xmpmeta>incomplete extended packet</x:xmpmeta>".toByteArray()
+        val extended = extendedXmpPacket("incomplete")
         val guid = md5Guid(extended)
-        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val standard = standardXmpPacket(guid)
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
             segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
@@ -69,11 +72,11 @@ class ImageMetadataTest {
 
     @Test
     fun rejectsCompleteExtendedXmpWithIncorrectGuidHash() {
-        val expected = "<x:xmpmeta>expected packet</x:xmpmeta>".toByteArray()
-        val actual = "<x:xmpmeta>imposter packet</x:xmpmeta>".toByteArray()
+        val expected = extendedXmpPacket("expected")
+        val actual = extendedXmpPacket("imposter")
         assertEquals(expected.size, actual.size)
         val guid = md5Guid(expected)
-        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val standard = standardXmpPacket(guid)
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
             segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
@@ -118,7 +121,7 @@ class ImageMetadataTest {
 
     @Test
     fun rejectsDuplicateJpegIccChunkSequence() {
-        val id = "ICC_PROFILE\\u0000".toByteArray()
+        val id = "ICC_PROFILE\u0000".toByteArray()
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
             segment(0xE2, id + byteArrayOf(1, 2) + byteArrayOf(1, 2))
@@ -137,6 +140,30 @@ class ImageMetadataTest {
         assertEquals(1, EncoderThreadPolicy.recommended(8, 4))
         assertEquals(1, EncoderThreadPolicy.recommended(1, 0))
     }
+
+    private fun standardXmpPacket(guid: String): ByteArray = """
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"
+            xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:xmpNote="http://ns.adobe.com/xmp/note/"
+            xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <rdf:RDF>
+            <rdf:Description rdf:about="" xmpNote:HasExtendedXMP="$guid">
+              <dc:title>Standard metadata</dc:title>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+    """.trimIndent().toByteArray()
+
+    private fun extendedXmpPacket(version: String): ByteArray = """
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/">
+          <rdf:Description rdf:about="">
+            <hdrgm:Version>$version</hdrgm:Version>
+          </rdf:Description>
+        </rdf:RDF>
+    """.trimIndent().toByteArray()
 
     private fun md5Guid(data: ByteArray): String {
         val digest = MessageDigest.getInstance("MD5").digest(data)
