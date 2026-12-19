@@ -74,7 +74,7 @@ class ImageMetadataTest {
         val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
-            segment(0xE1, "http://ns.adobe.com/xap/1.0/\\u0000".toByteArray() + standard)
+            segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
             segment(0xE1, extendedSegment(guid, actual.size, 0, actual))
             write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
         }.toByteArray()
