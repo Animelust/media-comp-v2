@@ -35,6 +35,26 @@ class IsoBmffMetadataReaderTest {
         assertTrue(result.hdr.hasGainMap)
     }
 
+    @Test fun readsPrimaryItemClliAndMasteringDisplayMetadata() {
+        val nclx = box("colr", "nclx".toByteArray() + byteArrayOf(0, 9, 0, 16, 0, 9, 0x80.toByte()))
+        val clli = box("clli", byteArrayOf(0x03, 0xE8.toByte(), 0x01, 0xF4.toByte()))
+        val mdcv = box("mdcv", ByteArray(24) { (it + 1).toByte() })
+        val ipco = box("ipco", nclx + clli + mdcv)
+        val pitm = box("pitm", byteArrayOf(0,0,0,0,0,1))
+        val ipma = box("ipma", byteArrayOf(
+            0,0,0,0, 0,0,0,1,
+            0,1, 3,1,2,3,
+        ))
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma)
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+
+        val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
+
+        assertEquals(1000, result.hdr.maxContentLightLevel)
+        assertEquals(500, result.hdr.maxFrameAverageLightLevel)
+        assertArrayEquals(ByteArray(24) { (it + 1).toByte() }, result.hdr.masteringDisplayMetadata)
+    }
+
     @Test fun detectsIso21496TmapItemWithoutAuxiliaryAuxCProperty() {
         val tmapInfe = box(
             "infe",
