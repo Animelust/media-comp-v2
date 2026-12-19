@@ -1,15 +1,21 @@
 name: Unit tests
 
 on:
-  push:
   pull_request:
+    paths:
+      - "app/src/**"
+      - "app/build.gradle.kts"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle/**"
+      - ".github/workflows/unit-tests.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: unit-tests-${{ github.workflow }}-${{ github.ref }}
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
