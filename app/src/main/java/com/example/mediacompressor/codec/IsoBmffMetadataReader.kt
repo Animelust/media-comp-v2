@@ -109,7 +109,7 @@ internal object IsoBmffMetadataReader {
                 "auxC" -> {
                     val text = payload.toString(Charsets.US_ASCII)
                     if (text.contains("gainmap", true) || text.contains("gain-map", true) ||
-                        text.contains("hdrgain", true)) gainMap = true
+                        text.contains("hdrgain", true) || text.contains("21496", true)) gainMap = true
                 }
             }
         }
@@ -122,7 +122,7 @@ internal object IsoBmffMetadataReader {
                 if (type != "auxC") continue
                 val text = payload.toString(Charsets.US_ASCII)
                 if (text.contains("gainmap", true) || text.contains("gain-map", true) ||
-                    text.contains("hdrgain", true)) gainMap = true
+                    text.contains("hdrgain", true) || text.contains("21496", true)) gainMap = true
             }
         }
         if (primaryId == null) warnings += "Primary item id (pitm) was not found; colour properties could not be associated reliably."
