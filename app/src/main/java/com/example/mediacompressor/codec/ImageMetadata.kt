@@ -78,7 +78,8 @@ data class ImageMetadata(
                         } else {
                             val sequence = payload[ICC_ID.size].toInt() and 0xFF
                             val total = payload[ICC_ID.size + 1].toInt() and 0xFF
-                            if (sequence !in 1..total || total == 0 || (iccTotal != 0 && iccTotal != total)) {
+                            if (sequence !in 1..total || total == 0 ||
+                                (iccTotal != 0 && iccTotal != total)) {
                                 iccInvalid = true
                             } else {
                                 iccTotal = total
