@@ -202,7 +202,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             patch(job.id) { it.copy(status = JobStatus.CANCELLED, note = "Cancelled") }
             throw e
-        } catch (t: Throwable) {
+        } catch (t: Exception) {
             patch(job.id) {
                 it.copy(status = JobStatus.FAILED, note = t.message ?: t.javaClass.simpleName)
             }
