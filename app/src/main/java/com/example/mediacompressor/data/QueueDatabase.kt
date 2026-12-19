@@ -59,7 +59,7 @@ interface MediaJobDao {
     suspend fun markFailed(id: Long, message: String, now: Long = System.currentTimeMillis()): Int
 
     @Query("UPDATE media_jobs SET status = 'CANCELLED', note = :message, updatedAt = :now WHERE id = :id AND status = 'RUNNING'")
-    suspend fun markCancelled(id: Long, message: String = 'Cancelled', now: Long = System.currentTimeMillis()): Int
+    suspend fun markCancelled(id: Long, message: String = "Cancelled", now: Long = System.currentTimeMillis()): Int
 
     @Upsert
     suspend fun upsert(job: StoredMediaJob)
