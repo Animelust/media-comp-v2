@@ -113,14 +113,18 @@ internal object IsoBmffSeekableMetadataReader {
         for (index in primary?.let { associations[it] }.orEmpty()) {
             val property = properties.getOrNull(index - 1) ?: continue
             when (property.first) {
-                "clli" -> if (property.second.size >= 4) {
+                "clli" -> if (property.second.size == 4) {
                     hdr = hdr.copy(
                         maxContentLightLevel = be16(property.second, 0),
                         maxFrameAverageLightLevel = be16(property.second, 2),
                     )
+                } else if (property.second.isNotEmpty()) {
+                    warnings += "Ignoring malformed CLLI property with " + property.second.size + " bytes."
                 }
                 "mdcv" -> if (property.second.size == 24) {
                     hdr = hdr.copy(masteringDisplayMetadata = property.second.copyOf())
+                } else if (property.second.isNotEmpty()) {
+                    warnings += "Ignoring malformed mastering-display property with " + property.second.size + " bytes."
                 }
             }
         }
