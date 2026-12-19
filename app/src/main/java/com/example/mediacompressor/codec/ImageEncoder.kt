@@ -7,8 +7,10 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.PowerManager
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.heifwriter.HeifWriter
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Photo conversion. Pixels are decoded at full resolution (never downscaled) and handed to:
@@ -36,8 +38,7 @@ class ImageEncoder(private val context: Context) {
         }
 
         // Preserve supported JPEG APP metadata before decoding.
-        val metadata = cr.openInputStream(src)?.use { UniversalMetadataReader.read(it) }
-            ?: ContainerMetadata(SourceImageFormat.UNKNOWN, warnings = listOf("Could not open source metadata stream."))
+        val metadata = readSourceMetadata(src)
 
         require(!metadata.hdr.hasGainMap) {
             "This source contains HDR gain-map metadata. The current pixel pipeline cannot preserve the auxiliary image, so conversion was stopped to avoid silently flattening it."
@@ -99,6 +100,35 @@ class ImageEncoder(private val context: Context) {
         } finally {
             bitmap.recycle()
         }
+    }
+
+
+    /** Prefer positional reads for HEIF/AVIF metadata item extents. */
+    private fun readSourceMetadata(src: Uri): ContainerMetadata {
+        val resolver = context.contentResolver
+        try {
+            val descriptor = resolver.openFileDescriptor(src, "r")
+            if (descriptor != null) {
+                descriptor.use { pfd ->
+                    try {
+                        val channel = FileInputStream(pfd.fileDescriptor).channel
+                        val source = SeekableImageSource(channel)
+                        if (source.size >= 12) {
+                            val prefix = source.readAt(0, minOf(32L, source.size).toInt())
+                            if (String(prefix, 4, 4, Charsets.US_ASCII) == "ftyp") {
+                                return UniversalMetadataReader.readSeekable(source)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Some document providers expose non-seekable pipes; retry through stream API.
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to the stream-based reader.
+        }
+        return resolver.openInputStream(src)?.use { UniversalMetadataReader.read(it) }
+            ?: ContainerMetadata(SourceImageFormat.UNKNOWN, warnings = listOf("Could not open source metadata stream."))
     }
 
     private fun encoderThreads(): Int {
