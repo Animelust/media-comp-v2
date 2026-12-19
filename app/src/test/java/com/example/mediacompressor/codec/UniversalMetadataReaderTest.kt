@@ -34,6 +34,23 @@ class UniversalMetadataReaderTest {
         assertTrue(result.hdr.hasGainMap)
     }
 
+    @Test fun ignoresPngMetadataChunkWithInvalidCrc() {
+        val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
+        val png = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            pngChunk("eXIf", exif)
+            pngChunk("IEND", byteArrayOf())
+        }.toByteArray()
+        // Signature + chunk length + type + payload, then the 4-byte CRC.
+        val crcOffset = 8 + 4 + 4 + exif.size
+        png[crcOffset] = (png[crcOffset].toInt() xor 0x01).toByte()
+
+        val result = UniversalMetadataReader.read(png.inputStream())
+
+        assertNull(result.exifTiff)
+        assertTrue(result.warnings.any { it.contains("invalid CRC") })
+    }
+
     @Test fun rejectsMalformedPngXmpInternationalTextFields() {
         val keyword = "XML:com.adobe.xmp\\u0000".toByteArray()
         val xmp = "<x:xmpmeta/>".toByteArray()
