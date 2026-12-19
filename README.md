@@ -145,6 +145,7 @@ The quality/metadata work is being introduced conservatively:
 
 - AVIF and JPEG XL native entry points accept the original JPEG EXIF TIFF payload, complete assembled ICC profile, and standard XMP packet. JPEG XL also retains the existing reversible JPEG-to-JXL path, which stores the JPEG reconstruction data.
 - JPEG XL can encode supported CICP RGB primaries/transfer metadata directly when no ICC profile is present. The F16 path accepts PQ/HLG only when Android supplies the matching BT.2020 PQ/HLG colour space; mastering-display/content-light metadata remains unimplemented.
+- Display P3 (CICP primaries 12) is emitted with P3-D65 chromaticities. It is not mapped to libjxl's built-in cinema DCI-P3 primaries, which use a different white point.
 - EXIF orientation is reset only because Android's decoder applies the orientation to the pixel buffer. Other EXIF fields are retained.
 - JPEG ICC APP2 chunks are reassembled in sequence order. The metadata reader parses only header segments and does not buffer the compressed image stream.
 - Encoder thread count is capped to leave CPU capacity for Android and is reduced when Android reports moderate, severe, or critical thermal status. It does not attempt to force the phone beyond its thermal limits.
