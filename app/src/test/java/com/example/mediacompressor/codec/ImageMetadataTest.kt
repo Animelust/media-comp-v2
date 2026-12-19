@@ -87,6 +87,25 @@ class ImageMetadataTest {
     }
 
     @Test
+    fun rejectsJpegIccChunksWithInvalidSequenceOrInconsistentTotals() {
+        val id = "ICC_PROFILE\u0000".toByteArray()
+        fun parse(vararg chunks: ByteArray): ByteArray? {
+            val jpeg = ByteArrayOutputStream().apply {
+                write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+                chunks.forEach { segment(0xE2, it) }
+                write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
+            }.toByteArray()
+            return ImageMetadata.fromJpeg(jpeg.inputStream()).iccProfile
+        }
+
+        assertEquals(null, parse(id + byteArrayOf(0, 1) + byteArrayOf(1)))
+        assertEquals(null, parse(
+            id + byteArrayOf(1, 2) + byteArrayOf(1),
+            id + byteArrayOf(2, 3) + byteArrayOf(2),
+        ))
+    }
+
+    @Test
     fun ignoresIncompleteIccProfile() {
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
