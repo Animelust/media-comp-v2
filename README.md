@@ -60,6 +60,16 @@ the `com.arthenica.ffmpegkit` API. Upstream FFmpegKit was retired; community for
 list. Only `src/main/ffmpeg/java/.../Av1SoftwareEngine.kt` touches it, so it is easy to adapt or replace.
 Software AV1 on a phone is very slow.
 
+## Engineering hardening in the current review branch
+
+- Selected media URI grants are persisted where Android permits it, so queued items do not depend on the picker screen remaining alive.
+- Foreground service type is selected by Android version: `mediaProcessing` on Android 15+ and the declared `dataSync` fallback on older supported versions. Android can still enforce foreground-service time budgets.
+- Native AVIF/JXL encoder and parallel-runner allocations are checked before use; failures return actionable errors instead of dereferencing null allocations.
+- Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
+- CI runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs.
+
+The foreground service is **not yet a durable job scheduler**. The current queue is still owned by the screen's ViewModel and can be interrupted if Android kills the app process. The next architectural step is a persisted job database plus WorkManager/foreground Worker, with restart-safe job state and retry semantics. This is intentionally not described as solved.
+
 ## Validation still required
 
 - Run the GitHub Actions build on the current pull-request head and fix any compile/native-link errors it finds.
