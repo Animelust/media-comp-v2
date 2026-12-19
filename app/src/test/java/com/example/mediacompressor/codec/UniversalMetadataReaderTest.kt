@@ -17,11 +17,11 @@ class UniversalMetadataReaderTest {
             byteArrayOf(0) + byteArrayOf(0) + xmp
         val png = ByteArrayOutputStream().apply {
             write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
-            chunk("eXIf", exif)
+            pngChunk("eXIf", exif)
             chunk("iCCP", "profile\u0000".toByteArray() + byteArrayOf(0) + compressed)
-            chunk("iTXt", itxt)
-            chunk("cICP", byteArrayOf(9, 16, 9, 1))
-            chunk("IEND", byteArrayOf())
+            pngChunk("iTXt", itxt)
+            pngChunk("cICP", byteArrayOf(9, 16, 9, 1))
+            pngChunk("IEND", byteArrayOf())
         }.toByteArray()
 
         val result = UniversalMetadataReader.read(png.inputStream())
@@ -64,7 +64,7 @@ class UniversalMetadataReaderTest {
         assertTrue(result.warnings.any { it.contains("ISO-BMFF") })
     }
 
-    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
+    private fun ByteArrayOutputStream.pngChunk(type: String, data: ByteArray) {\n        write(byteArrayOf((data.size ushr 24).toByte(), (data.size ushr 16).toByte(), (data.size ushr 8).toByte(), data.size.toByte()))\n        write(type.toByteArray()); write(data)\n        val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()\n        write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))\n    }\n    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
         write(le32(data.size)); write(type.toByteArray()); write(data)
         val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
         write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
