@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.InputStream
 import java.util.zip.InflaterInputStream
+import java.util.zip.CRC32
 
 /**
  * Format-neutral metadata result. Raw payloads are retained only when their container encoding
@@ -126,7 +127,20 @@ object UniversalMetadataReader {
             totalMetadata += length
             val data = ByteArray(length.toInt())
             try { d.readFully(data) } catch (_: Exception) { warnings += "Truncated PNG metadata chunk."; break }
-            try { d.readInt() } catch (_: Exception) { warnings += "Missing PNG CRC."; break }
+            val storedCrc = try {
+                d.readInt()
+            } catch (_: Exception) {
+                warnings += "Missing PNG CRC."
+                break
+            }
+            val actualCrc = CRC32().apply {
+                update(type)
+                update(data)
+            }.value.toInt()
+            if (storedCrc != actualCrc) {
+                warnings += "PNG metadata chunk $name has an invalid CRC and was ignored."
+                continue
+            }
             when (name) {
                 "eXIf" -> if (exif == null) exif = ExifUtil.withOrientationReset(data)
                 "iCCP" -> if (icc == null) {
