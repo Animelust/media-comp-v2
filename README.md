@@ -169,3 +169,18 @@ For sources that Android exposes as BT.2020 PQ/HLG, the app requests the source 
 For any JPEG XL source colour space, the encoder now requires either an extractable ICC profile or one of the explicitly supported built-in sRGB/Display P3 profiles. Unsupported wide-gamut or transfer-function spaces are rejected instead of being mislabeled as sRGB. The F16 bridge also rejects NaN/infinity samples before handing them to libjxl.
 
 The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding path is claimed. The F16 JPEG XL path needs native compilation, sample round-trip tests, and real-device validation before it should be considered production-ready.
+
+
+### Universal metadata reader — implementation status
+
+A format-neutral metadata model and bounded container reader are now being added on `feature/universal-metadata-hdr-pipeline`:
+
+- **JPEG:** existing APP1/APP2 parser supplies EXIF, standard XMP and fully reassembled ICC; gain-map XMP marker detection is retained.
+- **PNG:** reads eXIf, iCCP (including bounded decompression), Adobe XMP in iTXt, and cICP primaries/transfer/matrix/range signalling.
+- **WebP:** reads EXIF, ICCP and XMP RIFF chunks.
+- **HEIC/AVIF:** identifies ISO-BMFF brands, but does not yet traverse the `meta` item graph, `iloc`, `iref`, `iprp` and associated properties. It explicitly reports this gap instead of fabricating metadata.
+- EXIF orientation is normalized after Android has applied pixel orientation. Raw container wrappers are not copied blindly between formats.
+
+The encoder now asks this reader for source metadata instead of only parsing JPEG. The current codec writers still have different capabilities: AVIF/JXL accept EXIF/ICC/XMP, while HEIC currently receives EXIF only. Metadata extraction for PNG/WebP is implemented in the reader, but end-to-end preservation must still be verified for each output codec.
+
+**Not complete yet:** complete HEIF/AVIF item-property and auxiliary-image parsing; extended XMP; full GPS/MakerNote round-trip verification; 10-bit/16-bit source decode and AVIF/HEIC high-bit-depth frame submission; complete PQ/HLG CICP and mastering metadata propagation; gain-map encode/decode and auxiliary-image association. Do not describe these as supported until the corresponding codec paths and round-trip tests land.
