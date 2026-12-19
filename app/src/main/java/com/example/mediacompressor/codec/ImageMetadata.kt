@@ -32,6 +32,7 @@ data class ImageMetadata(
             var xmp: ByteArray? = null
             val iccParts = sortedMapOf<Int, ByteArray>()
             var iccTotal = 0
+            var iccInvalid = false
             val extendedXmp = mutableMapOf<String, ExtendedXmpSet>()
             val stream = DataInputStream(BufferedInputStream(input))
             try {
@@ -71,12 +72,20 @@ data class ImageMetadata(
                             val set = extendedXmp.getOrPut(segment.guid) { ExtendedXmpSet(segment.totalLength) }
                             set.add(segment.totalLength, segment.offset, segment.bytes)
                         }
-                    } else if (marker == 0xE2 && payload.startsWith(ICC_ID) && payload.size >= ICC_ID.size + 2) {
-                        val sequence = payload[ICC_ID.size].toInt() and 0xFF
-                        val total = payload[ICC_ID.size + 1].toInt() and 0xFF
-                        if (sequence in 1..total && total > 0 && (iccTotal == 0 || iccTotal == total)) {
-                            iccTotal = total
-                            iccParts[sequence] = payload.copyOfRange(ICC_ID.size + 2, payload.size)
+                    } else if (marker == 0xE2 && payload.startsWith(ICC_ID)) {
+                        if (payload.size < ICC_ID.size + 2) {
+                            iccInvalid = true
+                        } else {
+                            val sequence = payload[ICC_ID.size].toInt() and 0xFF
+                            val total = payload[ICC_ID.size + 1].toInt() and 0xFF
+                            if (sequence !in 1..total || total == 0 || (iccTotal != 0 && iccTotal != total)) {
+                                iccInvalid = true
+                            } else {
+                                iccTotal = total
+                                if (iccParts.put(sequence, payload.copyOfRange(ICC_ID.size + 2, payload.size)) != null) {
+                                    iccInvalid = true
+                                }
+                            }
                         }
                     }
                 }
@@ -84,7 +93,7 @@ data class ImageMetadata(
                 // A truncated header yields only metadata segments that were read completely.
             }
 
-            val icc = if (iccTotal > 0 && iccParts.size == iccTotal) {
+            val icc = if (!iccInvalid && iccTotal > 0 && iccParts.size == iccTotal) {
                 ByteArrayOutputStream().apply { for (i in 1..iccTotal) write(iccParts.getValue(i)) }.toByteArray()
             } else null
             val extendedGuid = xmp?.toString(Charsets.UTF_8)
