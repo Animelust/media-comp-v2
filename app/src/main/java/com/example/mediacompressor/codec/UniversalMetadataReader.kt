@@ -29,6 +29,9 @@ data class HdrSignalling(
     val cicpTransfer: Int? = null,
     val cicpMatrix: Int? = null,
     val fullRange: Boolean? = null,
+    val maxContentLightLevel: Int? = null,
+    val maxFrameAverageLightLevel: Int? = null,
+    val masteringDisplayMetadata: ByteArray? = null,
     val hasGainMap: Boolean = false,
 )
 
