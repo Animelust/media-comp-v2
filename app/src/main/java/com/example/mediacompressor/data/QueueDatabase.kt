@@ -39,6 +39,9 @@ interface MediaJobDao {
     @Query("SELECT * FROM media_jobs WHERE id = :id LIMIT 1")
     suspend fun get(id: Long): StoredMediaJob?
 
+    @Query("UPDATE media_jobs SET progress = :progress WHERE id = :id AND status = 'RUNNING'")
+    suspend fun updateProgress(id: Long, progress: Float)
+
     @Upsert
     suspend fun upsert(job: StoredMediaJob)
 
