@@ -141,13 +141,8 @@ class MediaJobWorker(
             fail(id, error.message ?: error.javaClass.simpleName)
         } finally {
             progressScope.cancel()
-            output.delete()
-            // The actual extension is known only after reading the job settings.
-            applicationContext.cacheDir.listFiles()
-                ?.filter { it.name.startsWith("out_${id}.") }
-                ?.forEach { it.delete() }
+            encodedOutput?.delete()
         }
-    }
 
     private suspend fun fail(id: Long, message: String): Result {
         // Per-item failure must not fail the serial WorkManager chain and cancel later items.
