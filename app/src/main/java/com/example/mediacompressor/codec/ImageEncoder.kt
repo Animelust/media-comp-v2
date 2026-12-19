@@ -109,12 +109,12 @@ class ImageEncoder(private val context: Context) {
                         hasExplicitProfile -> 2
                         else -> 0
                     }
+                    // Pixels are RGB after Android decode. Choose output YUV matrix
+                    // for the newly encoded frame rather than copying the source YUV matrix.
                     val outputMatrix = when {
                         p.lossless -> 0 // identity matrix for the lossless RGB transform
                         outputPrimaries == 9 -> 9 // BT.2020 non-constant luminance
-                        metadata.hdr.cicpMatrix == 1 -> 1
-                        metadata.hdr.cicpMatrix == 9 -> 9
-                        else -> 1
+                        else -> 1 // BT.709 matrix for sRGB / Display P3 output
                     }
                     val fullRange = metadata.hdr.fullRange ?: true
 
