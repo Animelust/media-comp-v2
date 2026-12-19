@@ -36,9 +36,9 @@ class ImageEncoder(private val context: Context) {
         }
 
         // Preserve supported JPEG APP metadata before decoding.
-        val metadata = if (isJpeg) cr.openInputStream(src)?.use { ImageMetadata.fromJpeg(it) } ?: ImageMetadata() else ImageMetadata()
+        val metadata = cr.openInputStream(src)?.use { UniversalMetadataReader.read(it) }\n            ?: ContainerMetadata(SourceImageFormat.UNKNOWN, warnings = listOf("Could not open source metadata stream."))
 
-        require(!metadata.hasHdrGainMap) {
+        require(!metadata.hdr.hasGainMap) {
             "This JPEG contains Ultra HDR gain-map metadata. The current pixel pipeline cannot preserve its HDR image, so conversion was stopped to avoid silently flattening it."
         }
         val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC, preserveSourceColor = format == ImageFormat.JXL)
