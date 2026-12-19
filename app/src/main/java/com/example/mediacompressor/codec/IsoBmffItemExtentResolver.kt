@@ -33,7 +33,7 @@ internal object IsoBmffItemExtentResolver {
      * Method 0 offsets are absolute file offsets and must lie inside an mdat payload.
      * Method 1 offsets are relative to the idat payload inside meta.
      *
-     * Zero-length extents and non-zero extent indexes are rejected rather than guessed.
+     * A zero length is accepted only for a single extent and is resolved to the end of its declared container; non-zero extent indexes are rejected.
      */
     fun extract(
         source: SeekableImageSource,
