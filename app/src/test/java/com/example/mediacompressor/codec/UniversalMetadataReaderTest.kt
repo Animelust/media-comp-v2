@@ -64,7 +64,14 @@ class UniversalMetadataReaderTest {
         assertTrue(result.warnings.any { it.contains("ISO-BMFF") })
     }
 
-    private fun ByteArrayOutputStream.pngChunk(type: String, data: ByteArray) {\n        write(byteArrayOf((data.size ushr 24).toByte(), (data.size ushr 16).toByte(), (data.size ushr 8).toByte(), data.size.toByte()))\n        write(type.toByteArray()); write(data)\n        val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()\n        write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))\n    }\n    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
+    private fun ByteArrayOutputStream.pngChunk(type: String, data: ByteArray) {
+        write(byteArrayOf((data.size ushr 24).toByte(), (data.size ushr 16).toByte(), (data.size ushr 8).toByte(), data.size.toByte()))
+        write(type.toByteArray())
+        write(data)
+        val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
+        write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
+    }
+    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
         write(le32(data.size)); write(type.toByteArray()); write(data)
         val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
         write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
