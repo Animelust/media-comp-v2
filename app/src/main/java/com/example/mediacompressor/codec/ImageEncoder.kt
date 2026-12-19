@@ -61,13 +61,21 @@ class ImageEncoder(private val context: Context) {
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
-                    val isHdr = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
-                        bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val sourceColorSpace = bitmap.colorSpace
+                    val isHdr = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val hasExplicitProfile = metadata.iccProfile != null
+                    val hasSupportedBuiltInProfile =
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
+                            sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
                     require(!isHdr || bitmap.config == Bitmap.Config.RGBA_F16) {
                         "Android did not return a 16-bit float bitmap for this HDR source. Conversion stopped to avoid reducing precision."
                     }
+                    require(hasExplicitProfile || hasSupportedBuiltInProfile) {
+                        "The source colour space has no extractable ICC profile and is not a supported built-in sRGB/Display P3 space. Conversion stopped to avoid writing incorrect colour metadata."
+                    }
                     if (bitmap.config == Bitmap.Config.RGBA_F16) {
-                        require(!isHdr || metadata.iccProfile != null) {
+                        require(!isHdr || hasExplicitProfile) {
                             "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
                         }
                         NativeCodecs.encodeJxlF16(
