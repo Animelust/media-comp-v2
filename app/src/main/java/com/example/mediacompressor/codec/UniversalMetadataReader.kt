@@ -44,6 +44,18 @@ object UniversalMetadataReader {
     private const val MAX_METADATA_BYTES = 32 * 1024 * 1024
     private const val MAX_CHUNKS = 100_000
 
+    /** Reads HEIF/AVIF from a seekable descriptor so iloc extents can address mdat/idat safely. */
+    internal fun readSeekable(source: SeekableImageSource): ContainerMetadata {
+        require(source.size >= 12) { "Source is too short for an ISO-BMFF ftyp box." }
+        val prefix = source.readAt(0, minOf(32L, source.size).toInt())
+        require(String(prefix, 4, 4, Charsets.US_ASCII) == "ftyp") {
+            "Seekable metadata path currently accepts ISO-BMFF HEIF/AVIF only."
+        }
+        val brands = String(prefix, 8, prefix.size - 8, Charsets.US_ASCII)
+        val format = if (brands.contains("avif") || brands.contains("avis")) SourceImageFormat.AVIF else SourceImageFormat.HEIC
+        return IsoBmffSeekableMetadataReader.read(source, format)
+    }
+
     fun read(input: InputStream): ContainerMetadata {
         val markable = input.markSupported()
         if (markable) input.mark(32)
