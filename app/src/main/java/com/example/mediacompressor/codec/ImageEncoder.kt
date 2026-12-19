@@ -47,7 +47,7 @@ class ImageEncoder(private val context: Context) {
             "The source container signals PQ/HLG HDR. HEIC HDR output is not implemented; choose AVIF/JPEG XL or retain the original."
         }
         val hasCicp = metadata.hdr.cicpPrimaries != null || metadata.hdr.cicpTransfer != null
-        val preserveSourceColor = format == ImageFormat.JXL || format == ImageFormat.AVIF || metadata.iccProfile != null
+        val preserveSourceColor = format == ImageFormat.JXL || format == ImageFormat.AVIF
         val requireSourceColor = metadata.iccProfile != null ||
             ((format == ImageFormat.AVIF || format == ImageFormat.JXL) && (hasCicp || signalledHdr))
         val bitmap = decode(
