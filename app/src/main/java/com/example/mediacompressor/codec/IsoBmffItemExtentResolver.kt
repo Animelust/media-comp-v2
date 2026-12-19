@@ -51,7 +51,10 @@ internal object IsoBmffItemExtentResolver {
         val resolved = ArrayList<Range>(location.extents.size)
         for (extent in location.extents) {
             require(extent.index == null || extent.index == 0L) { "Non-zero extent indexes are unsupported." }
-            require(extent.offset >= 0 && extent.length > 0) { "Invalid zero-length or negative item extent." }
+            require(extent.offset >= 0 && extent.length >= 0) { "Negative item extent." }
+            require(extent.length > 0 || location.extents.size == 1) {
+                "An implied full-container extent is only accepted for a single-extent item."
+            }
             val relativeStart = Math.addExact(location.baseOffset, extent.offset)
             val absoluteStart = when (location.constructionMethod) {
                 0 -> relativeStart
@@ -61,17 +64,28 @@ internal object IsoBmffItemExtentResolver {
                 }
                 else -> error("Unsupported item construction method.")
             }
-            val end = Math.addExact(absoluteStart, extent.length)
+            val length = if (extent.length > 0) extent.length else {
+                when (location.constructionMethod) {
+                    0 -> Math.subtractExact(source.size, absoluteStart)
+                    1 -> {
+                        val idatRange = requireNotNull(idatPayload)
+                        Math.subtractExact(Math.addExact(idatRange.offset, idatRange.length), absoluteStart)
+                    }
+                    else -> error("Unsupported item construction method.")
+                }
+            }
+            require(length > 0) { "Implied item extent is empty." }
+            val end = Math.addExact(absoluteStart, length)
             require(end <= source.size) { "Item extent exceeds source file bounds." }
             val allowed = if (location.constructionMethod == 0) {
-                mdatPayloads.any { it.contains(absoluteStart, extent.length) }
+                mdatPayloads.any { it.contains(absoluteStart, length) }
             } else {
-                requireNotNull(idatPayload).contains(absoluteStart, extent.length)
+                requireNotNull(idatPayload).contains(absoluteStart, length)
             }
             require(allowed) { "Item extent is outside its declared media-data region." }
-            total = Math.addExact(total, extent.length)
+            total = Math.addExact(total, length)
             require(total <= MAX_ITEM_BYTES) { "Metadata item exceeds the 16 MiB extraction limit." }
-            resolved += Range(absoluteStart, extent.length)
+            resolved += Range(absoluteStart, length)
         }
 
         val output = ByteArray(total.toInt())
