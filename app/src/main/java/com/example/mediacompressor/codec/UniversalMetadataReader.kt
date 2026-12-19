@@ -37,8 +37,8 @@ data class AuxiliaryMetadata(val type: String, val payload: ByteArray)
  * Bounded, header-only metadata reader for common still-image containers.
  *
  * JPEG delegates to the existing APP-segment parser. PNG and WebP chunks are parsed directly.
- * HEIF/AVIF brands are identified, but item-property/iloc/iref traversal is deliberately not
- * guessed: callers receive an explicit warning until a complete ISO-BMFF item reader is present.
+ * HEIF/AVIF parsing reads the bounded meta box, primary-item property associations, ICC/nclx
+ * colour properties, and gain-map auxiliary type markers. Exif/XMP item extents are not yet read.
  */
 object UniversalMetadataReader {
     private const val MAX_METADATA_BYTES = 32 * 1024 * 1024
