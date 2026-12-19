@@ -1,0 +1,321 @@
+// JNI bindings for AVIF (libavif + libaom) and JPEG XL (libjxl) encoding.
+// Every entry point returns nullptr on success or a UTF-8 error message on failure.
+
+#include <jni.h>
+#include <android/bitmap.h>
+#include <android/log.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <avif/avif.h>
+#include <jxl/encode.h>
+#include <jxl/resizable_parallel_runner.h>
+#include <jxl/resizable_parallel_runner_cxx.h>
+
+#define TAG "codecjni"
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+namespace {
+
+jstring Err(JNIEnv* env, const std::string& msg) {
+    LOGE("%s", msg.c_str());
+    return env->NewStringUTF(msg.c_str());
+}
+
+bool WriteFile(const std::string& path, const uint8_t* data, size_t size) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    size_t written = fwrite(data, 1, size, f);
+    int rc = fclose(f);
+    return written == size && rc == 0;
+}
+
+bool ReadFile(const std::string& path, std::vector<uint8_t>* out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len < 0) { fclose(f); return false; }
+    out->resize(static_cast<size_t>(len));
+    size_t got = fread(out->data(), 1, out->size(), f);
+    fclose(f);
+    return got == out->size();
+}
+
+std::string ToStd(JNIEnv* env, jstring s) {
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string r(c ? c : "");
+    if (c) env->ReleaseStringUTFChars(s, c);
+    return r;
+}
+
+// RAII lock for an Android Bitmap's pixels.
+struct LockedBitmap {
+    JNIEnv* env;
+    jobject bitmap;
+    AndroidBitmapInfo info{};
+    void* pixels = nullptr;
+    bool ok = false;
+    std::string error;
+
+    LockedBitmap(JNIEnv* e, jobject b) : env(e), bitmap(b) {
+        if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
+            error = "AndroidBitmap_getInfo failed";
+            return;
+        }
+        if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+            error = "Bitmap must be RGBA_8888";
+            return;
+        }
+        if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+            error = "AndroidBitmap_lockPixels failed";
+            return;
+        }
+        ok = true;
+    }
+    ~LockedBitmap() {
+        if (ok) AndroidBitmap_unlockPixels(env, bitmap);
+    }
+};
+
+std::vector<uint8_t> ToVector(JNIEnv* env, jbyteArray arr) {
+    std::vector<uint8_t> v;
+    if (!arr) return v;
+    jsize n = env->GetArrayLength(arr);
+    v.resize(static_cast<size_t>(n));
+    env->GetByteArrayRegion(arr, 0, n, reinterpret_cast<jbyte*>(v.data()));
+    return v;
+}
+
+// Drains a libjxl encoder into a byte vector.
+bool DrainJxl(JxlEncoder* enc, std::vector<uint8_t>* out) {
+    out->assign(1 << 20, 0);
+    uint8_t* next = out->data();
+    size_t avail = out->size();
+    JxlEncoderStatus st;
+    do {
+        st = JxlEncoderProcessOutput(enc, &next, &avail);
+        if (st == JXL_ENC_NEED_MORE_OUTPUT) {
+            size_t used = static_cast<size_t>(next - out->data());
+            out->resize(out->size() * 2);
+            next = out->data() + used;
+            avail = out->size() - used;
+        }
+    } while (st == JXL_ENC_NEED_MORE_OUTPUT);
+    out->resize(static_cast<size_t>(next - out->data()));
+    return st == JXL_ENC_SUCCESS;
+}
+
+}  // namespace
+
+extern "C" {
+
+// ---------------------------------------------------------------------------------------
+// AVIF
+// ---------------------------------------------------------------------------------------
+JNIEXPORT jstring JNICALL
+Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
+        JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
+        jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
+        jboolean hasAlpha, jint colorPrimaries, jint transfer, jbyteArray jExif, jint threads) {
+    LockedBitmap bm(env, bitmap);
+    if (!bm.ok) return Err(env, bm.error);
+
+    const uint32_t w = bm.info.width, h = bm.info.height;
+    avifImage* image = avifImageCreate(w, h, static_cast<uint32_t>(depth),
+                                       yuv444 ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420);
+    if (!image) return Err(env, "avifImageCreate failed");
+
+    image->colorPrimaries = static_cast<avifColorPrimaries>(colorPrimaries);
+    image->transferCharacteristics = static_cast<avifTransferCharacteristics>(transfer);
+    image->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY
+                                         : AVIF_MATRIX_COEFFICIENTS_BT709;
+    image->yuvRange = AVIF_RANGE_FULL;
+
+    avifRGBImage rgb;
+    avifRGBImageSetDefaults(&rgb, image);
+    rgb.format = AVIF_RGB_FORMAT_RGBA;
+    rgb.depth = 8;
+    rgb.pixels = static_cast<uint8_t*>(bm.pixels);
+    rgb.rowBytes = bm.info.stride;
+    rgb.ignoreAlpha = hasAlpha ? AVIF_FALSE : AVIF_TRUE;
+    // Android bitmaps with alpha are premultiplied; the file stores straight alpha.
+    rgb.alphaPremultiplied = hasAlpha ? AVIF_TRUE : AVIF_FALSE;
+
+    avifResult res = avifImageRGBToYUV(image, &rgb);
+    if (res != AVIF_RESULT_OK) {
+        std::string m = std::string("RGB->YUV failed: ") + avifResultToString(res);
+        avifImageDestroy(image);
+        return Err(env, m);
+    }
+
+    std::vector<uint8_t> exif = ToVector(env, jExif);
+    if (!exif.empty()) {
+        avifImageSetMetadataExif(image, exif.data(), exif.size());
+    }
+
+    avifEncoder* enc = avifEncoderCreate();
+    enc->quality = quality;
+    enc->qualityAlpha = lossless ? 100 : quality;
+    enc->speed = speed;
+    enc->maxThreads = threads > 0 ? threads : 1;
+    enc->autoTiling = AVIF_TRUE;
+
+    avifRWData out = AVIF_DATA_EMPTY;
+    res = avifEncoderWrite(enc, image, &out);
+    std::string error;
+    if (res != AVIF_RESULT_OK) {
+        error = std::string("AVIF encode failed: ") + avifResultToString(res);
+    } else if (!WriteFile(ToStd(env, jOutPath), out.data, out.size)) {
+        error = "Could not write AVIF output file";
+    }
+    avifRWDataFree(&out);
+    avifEncoderDestroy(enc);
+    avifImageDestroy(image);
+    return error.empty() ? nullptr : Err(env, error);
+}
+
+// ---------------------------------------------------------------------------------------
+// JPEG XL from decoded pixels (lossless or distance-based)
+// ---------------------------------------------------------------------------------------
+JNIEXPORT jstring JNICALL
+Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
+        JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
+        jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
+        jboolean displayP3, jbyteArray jExif) {
+    LockedBitmap bm(env, bitmap);
+    if (!bm.ok) return Err(env, bm.error);
+
+    const uint32_t w = bm.info.width, h = bm.info.height;
+    const uint32_t channels = hasAlpha ? 4 : 3;
+
+    // libjxl wants tightly packed rows, and 3 channels when there is no alpha.
+    std::vector<uint8_t> packed(static_cast<size_t>(w) * h * channels);
+    const uint8_t* src = static_cast<const uint8_t*>(bm.pixels);
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* row = src + static_cast<size_t>(y) * bm.info.stride;
+        uint8_t* dst = packed.data() + static_cast<size_t>(y) * w * channels;
+        if (hasAlpha) {
+            memcpy(dst, row, static_cast<size_t>(w) * 4);
+        } else {
+            for (uint32_t x = 0; x < w; ++x) {
+                dst[x * 3 + 0] = row[x * 4 + 0];
+                dst[x * 3 + 1] = row[x * 4 + 1];
+                dst[x * 3 + 2] = row[x * 4 + 2];
+            }
+        }
+    }
+
+    JxlEncoder* enc = JxlEncoderCreate(nullptr);
+    if (!enc) return Err(env, "JxlEncoderCreate failed");
+    auto runner = JxlResizableParallelRunnerMake(nullptr);
+    JxlResizableParallelRunnerSetThreads(runner.get(), JxlResizableParallelRunnerSuggestThreads(w, h));
+    JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get());
+
+    auto fail = [&](const char* what) {
+        std::string m = std::string("JPEG XL: ") + what;
+        JxlEncoderDestroy(enc);
+        return Err(env, m);
+    };
+
+    std::vector<uint8_t> exif = ToVector(env, jExif);
+    if (!exif.empty() && JxlEncoderUseBoxes(enc) != JXL_ENC_SUCCESS) return fail("UseBoxes failed");
+
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = w;
+    info.ysize = h;
+    info.bits_per_sample = 8;
+    info.exponent_bits_per_sample = 0;
+    info.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
+    info.num_color_channels = 3;
+    if (hasAlpha) {
+        info.num_extra_channels = 1;
+        info.alpha_bits = 8;
+        info.alpha_premultiplied = JXL_TRUE;
+    }
+    if (JxlEncoderSetBasicInfo(enc, &info) != JXL_ENC_SUCCESS) return fail("SetBasicInfo failed");
+
+    JxlColorEncoding color;
+    JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+    if (displayP3) {
+        color.primaries = JXL_PRIMARIES_P3;
+        color.white_point = JXL_WHITE_POINT_D65;
+    }
+    if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
+
+    JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
+    JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort);
+    if (lossless) {
+        if (JxlEncoderSetFrameLossless(fs, JXL_TRUE) != JXL_ENC_SUCCESS) return fail("SetFrameLossless failed");
+    } else {
+        if (JxlEncoderSetFrameDistance(fs, distance) != JXL_ENC_SUCCESS) return fail("SetFrameDistance failed");
+    }
+
+    JxlPixelFormat pf = {channels, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
+    if (JxlEncoderAddImageFrame(fs, &pf, packed.data(), packed.size()) != JXL_ENC_SUCCESS)
+        return fail("AddImageFrame failed");
+
+    if (!exif.empty()) {
+        // JPEG XL "Exif" box = 4-byte TIFF header offset followed by the Exif payload.
+        std::vector<uint8_t> box(4 + exif.size(), 0);
+        memcpy(box.data() + 4, exif.data(), exif.size());
+        if (JxlEncoderAddBox(enc, "Exif", box.data(), box.size(), JXL_TRUE) != JXL_ENC_SUCCESS)
+            return fail("AddBox(Exif) failed");
+    }
+    JxlEncoderCloseInput(enc);
+
+    std::vector<uint8_t> out;
+    if (!DrainJxl(enc, &out)) return fail("ProcessOutput failed");
+    JxlEncoderDestroy(enc);
+
+    if (!WriteFile(ToStd(env, jOutPath), out.data(), out.size()))
+        return Err(env, "Could not write JPEG XL output file");
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------
+// JPEG -> JPEG XL, reversible (the original JPEG can be rebuilt bit-for-bit)
+// ---------------------------------------------------------------------------------------
+JNIEXPORT jstring JNICALL
+Java_com_example_mediacompressor_codec_NativeCodecs_recompressJpegToJxl(
+        JNIEnv* env, jobject /*thiz*/, jstring jInPath, jstring jOutPath, jint effort) {
+    std::vector<uint8_t> jpeg;
+    if (!ReadFile(ToStd(env, jInPath), &jpeg)) return Err(env, "Could not read input JPEG");
+
+    JxlEncoder* enc = JxlEncoderCreate(nullptr);
+    if (!enc) return Err(env, "JxlEncoderCreate failed");
+    auto runner = JxlResizableParallelRunnerMake(nullptr);
+    JxlResizableParallelRunnerSetThreads(runner.get(), 4);
+    JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get());
+
+    auto fail = [&](const char* what) {
+        std::string m = std::string("JPEG XL transcode: ") + what;
+        JxlEncoderDestroy(enc);
+        return Err(env, m);
+    };
+
+    // Keeps the metadata needed to reconstruct the original JPEG exactly.
+    if (JxlEncoderStoreJPEGMetadata(enc, JXL_TRUE) != JXL_ENC_SUCCESS) return fail("StoreJPEGMetadata failed");
+
+    JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
+    JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort);
+    if (JxlEncoderAddJPEGFrame(fs, jpeg.data(), jpeg.size()) != JXL_ENC_SUCCESS)
+        return fail("AddJPEGFrame failed (progressive/arithmetic or unusual JPEG?)");
+    JxlEncoderCloseInput(enc);
+
+    std::vector<uint8_t> out;
+    if (!DrainJxl(enc, &out)) return fail("ProcessOutput failed");
+    JxlEncoderDestroy(enc);
+
+    if (!WriteFile(ToStd(env, jOutPath), out.data(), out.size()))
+        return Err(env, "Could not write JPEG XL output file");
+    return nullptr;
+}
+
+}  // extern "C"
