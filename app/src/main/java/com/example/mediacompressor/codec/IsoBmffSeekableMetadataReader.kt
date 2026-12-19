@@ -157,9 +157,9 @@ internal object IsoBmffSeekableMetadataReader {
                         "HEIF Exif item does not point to a TIFF header."
                     }
                     exif = ExifUtil.withOrientationReset(tiff)
-                } else if (item.type == "mime" && xmp == null) {
+                } else if (item.type == "mime") {
                     require(payload.isNotEmpty()) { "XMP item is empty." }
-                    xmp = payload
+                    if (xmp == null) xmp = payload
                     val xmpText = payload.toString(Charsets.UTF_8)
                     if (xmpText.contains("hdrgm:", true) || xmpText.contains("GainMap", true)) gainMap = true
                 }
