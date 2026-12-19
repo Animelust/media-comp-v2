@@ -23,6 +23,28 @@ object NativeCodecs {
         hasAlpha: Boolean,
         colorPrimaries: Int,
         transfer: Int,
+        matrixCoefficients: Int,
+        fullRange: Boolean,
+        exif: ByteArray?,
+        icc: ByteArray?,
+        xmp: ByteArray?,
+        threads: Int,
+    ): String?
+
+    /** High-precision AVIF path. Accepts an RGBA_F16 bitmap and converts it to the requested AVIF depth. */
+    external fun encodeAvifF16(
+        bitmap: Bitmap,
+        outPath: String,
+        quality: Int,
+        speed: Int,
+        yuv444: Boolean,
+        depth: Int,
+        lossless: Boolean,
+        hasAlpha: Boolean,
+        colorPrimaries: Int,
+        transfer: Int,
+        matrixCoefficients: Int,
+        fullRange: Boolean,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
