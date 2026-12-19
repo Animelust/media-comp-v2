@@ -24,14 +24,14 @@ object MediaQueueScheduler {
             .addTag("$TAG-$id")
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "$UNIQUE_PREFIX$id", ExistingWorkPolicy.KEEP, request,
+            "$UNIQUE_PREFIX$id", ExistingWorkPolicy.APPEND_OR_REPLACE, request,
         )
     }
 
     fun cancel(context: Context, id: Long) {
-        WorkManager.getInstance(context).cancelUniqueWork("$UNIQUE_PREFIX$id")
+        WorkManager.getInstance(context).cancelAllWorkByTag("$TAG-$id")
     }
 
     const val TAG = "media-encoding"
-    private const val UNIQUE_PREFIX = "media-encoding-"
+    private const val UNIQUE_QUEUE = "media-encoding-serial-queue"
 }
