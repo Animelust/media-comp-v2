@@ -68,7 +68,7 @@ class ImageEncoder(private val context: Context) {
                             "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
                         }
                         NativeCodecs.encodeJxlF16(
-                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha,
+                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
                         )?.let { error(it) }
                     } else {
