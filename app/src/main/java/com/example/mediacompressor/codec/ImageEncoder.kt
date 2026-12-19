@@ -93,21 +93,22 @@ class ImageEncoder(private val context: Context) {
                         p3 || sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 13
                         else -> 0
                     }
+                    val cicpCompatible = CICPPolicy.isCompatible(
+                        metadata.hdr.cicpPrimaries,
+                        metadata.hdr.cicpTransfer,
+                        inferredPrimaries.takeIf { it != 0 },
+                        inferredTransfer.takeIf { it != 0 },
+                    )
                     val cicpPrimaries = metadata.hdr.cicpPrimaries ?: inferredPrimaries
                     val cicpTransfer = metadata.hdr.cicpTransfer ?: inferredTransfer
-                    val supportedPrimaries = cicpPrimaries == 1 || cicpPrimaries == 9 || cicpPrimaries == 12
-                    val supportedTransfer = cicpTransfer == 1 || cicpTransfer == 8 ||
-                        cicpTransfer == 13 || cicpTransfer == 16 || cicpTransfer == 17 || cicpTransfer == 18
-                    val hasSupportedCicp = supportedPrimaries && supportedTransfer
+                    val hasSupportedCicp = CICPPolicy.isSupported(cicpPrimaries, cicpTransfer) && cicpCompatible
                     val outputPrimaries = when {
                         hasSupportedCicp -> cicpPrimaries
-                        hasSupportedBuiltInProfile -> if (p3) 12 else 1
                         hasExplicitProfile -> 2 // unspecified; the ICC profile is authoritative
                         else -> 0
                     }
                     val outputTransfer = when {
                         hasSupportedCicp -> cicpTransfer
-                        hasSupportedBuiltInProfile -> 13
                         hasExplicitProfile -> 2
                         else -> 0
                     }
@@ -120,15 +121,15 @@ class ImageEncoder(private val context: Context) {
                     }
                     val fullRange = metadata.hdr.fullRange ?: true
 
-                    require(hasExplicitProfile || hasSupportedBuiltInProfile || hasSupportedCicp) {
-                        "The source colour space has no extractable ICC profile and no supported CICP description. AVIF conversion stopped to avoid writing incorrect colour metadata."
+                    require(hasExplicitProfile || hasSupportedCicp) {
+                        "The source colour space has no extractable RGB ICC profile and no compatible CICP description. AVIF conversion stopped to avoid writing incorrect colour metadata."
                     }
                     if (isHdr && !hasExplicitProfile) {
                         require(
                             (sourceIsPq && cicpPrimaries == 9 && cicpTransfer == 16) ||
                                 (sourceIsHlg && cicpPrimaries == 9 && cicpTransfer == 18)
                         ) {
-                            "Without an ICC profile, HDR AVIF requires Android's matching BT.2020 PQ/HLG F16 colour space and CICP signalling."
+                            "Without an ICC profile, HDR AVIF requires Android's matching BT.2020 PQ/HLG F16 colour space and a matching CICP description."
                         }
                     }
 
@@ -180,26 +181,27 @@ class ImageEncoder(private val context: Context) {
                         p3 || sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 13 // sRGB
                         else -> 0
                     }
+                    val cicpCompatible = CICPPolicy.isCompatible(
+                        metadata.hdr.cicpPrimaries,
+                        metadata.hdr.cicpTransfer,
+                        inferredPrimaries.takeIf { it != 0 },
+                        inferredTransfer.takeIf { it != 0 },
+                    )
                     val cicpPrimaries = metadata.hdr.cicpPrimaries ?: inferredPrimaries
                     val cicpTransfer = metadata.hdr.cicpTransfer ?: inferredTransfer
-                    val supportedPrimaries = cicpPrimaries == 1 || cicpPrimaries == 9 || cicpPrimaries == 12
-                    val supportedTransfer = cicpTransfer == 1 || cicpTransfer == 8 ||
-                        cicpTransfer == 13 || cicpTransfer == 16 || cicpTransfer == 17 || cicpTransfer == 18
-                    val hasSupportedCicp = supportedPrimaries && supportedTransfer
+                    val hasSupportedCicp = CICPPolicy.isSupported(cicpPrimaries, cicpTransfer) && cicpCompatible
 
-                    // If Android has already exposed a known built-in RGB space, it is safe to
-                    // describe those decoded pixels with that built-in profile when container CICP
-                    // is absent or unsupported. Custom spaces still require ICC or supported CICP.
+                    // Never fall back to a convenient built-in profile when container CICP
+                    // disagrees with Android's decoded colour space. Without an RGB ICC profile,
+                    // conflicting or partial CICP signalling is a hard failure.
                     val outputPrimaries = when {
                         hasExplicitProfile -> 0
                         hasSupportedCicp -> cicpPrimaries
-                        hasSupportedBuiltInProfile -> if (p3) 12 else 1
                         else -> 0
                     }
                     val outputTransfer = when {
                         hasExplicitProfile -> 0
                         hasSupportedCicp -> cicpTransfer
-                        hasSupportedBuiltInProfile -> 13
                         else -> 0
                     }
 
@@ -214,8 +216,8 @@ class ImageEncoder(private val context: Context) {
                             "Without an ICC profile, HDR encoding currently requires Android's matching BT.2020 PQ/HLG F16 colour space and CICP signalling. Conversion stopped rather than attaching an unverified HDR profile."
                         }
                     }
-                    require(hasExplicitProfile || hasSupportedBuiltInProfile || hasSupportedCicp) {
-                        "The source colour space has no extractable ICC profile and no supported CICP description. Conversion stopped to avoid writing incorrect colour metadata."
+                    require(hasExplicitProfile || hasSupportedCicp) {
+                        "The source colour space has no extractable RGB ICC profile and no compatible CICP description. Conversion stopped to avoid writing incorrect colour metadata."
                     }
                     if (bitmap.config == Bitmap.Config.RGBA_F16) {
                         require(!isHdr || hasExplicitProfile || hasSupportedCicp) {
