@@ -40,6 +40,7 @@ data class VideoInfo(
     val bitrate: Long,
     val durationMs: Long,
     val hasHdrColor: Boolean = false,
+    val colorMetadataReadable: Boolean = true,
 )
 
 object VideoProbe {
@@ -53,13 +54,13 @@ object VideoProbe {
             val bitrate = meta(MediaMetadataRetriever.METADATA_KEY_BITRATE)
             val duration = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val track = readVideoTrack(context, uri)
-            return VideoInfo(width, height, track.frameRate, bitrate, duration, track.hasHdrColor)
+            return VideoInfo(width, height, track.frameRate, bitrate, duration, track.hasHdrColor, track.metadataReadable)
         } finally {
             retriever.release()
         }
     }
 
-    private data class VideoTrackInfo(val frameRate: Float, val hasHdrColor: Boolean)
+    private data class VideoTrackInfo(val frameRate: Float, val hasHdrColor: Boolean, val metadataReadable: Boolean)
 
     private fun readVideoTrack(context: Context, uri: Uri): VideoTrackInfo {
         val extractor = MediaExtractor()
@@ -81,16 +82,18 @@ object VideoProbe {
                 return VideoTrackInfo(
                     fps.takeIf { it.isFinite() && it > 0f } ?: 30f,
                     VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo),
+                    true,
                 )
             }
+            return VideoTrackInfo(30f, false, false)
         } catch (_: Exception) {
-            // Fall through to a conservative SDR assumption only when no HDR signal could be read.
+            // If the track format cannot be inspected, fail closed rather than assuming SDR.
+            return VideoTrackInfo(30f, false, false)
         } finally {
             extractor.release()
         }
-        return VideoTrackInfo(30f, false)
     }
-}}
+}
 
 /** HDR video is blocked until the Media3 export path has verified preservation end-to-end. */
 internal object VideoHdrPolicy {
@@ -140,6 +143,9 @@ class VideoEncoder(private val context: Context) {
         unavailableReason(codec)?.let { error(it) }
         val info = VideoProbe.probe(context, src)
         require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
+        require(info.colorMetadataReadable) {
+            "The video colour metadata could not be inspected. Export was blocked rather than assuming the source is SDR."
+        }
         require(!info.hasHdrColor) {
             "HDR video (PQ/HLG or static HDR metadata) was detected. The current Media3 export path does not yet verify HDR colour, transfer-function and static-metadata preservation, so conversion was blocked to avoid silently flattening or mis-tagging the video."
         }
