@@ -113,7 +113,7 @@ internal object IsoBmffSeekableMetadataReader {
         fun isGainMapAuxC(data: ByteArray): Boolean {
             val value = data.toString(Charsets.US_ASCII)
             return value.contains("gainmap", true) || value.contains("gain-map", true) ||
-                value.contains("hdrgain", true)
+                value.contains("hdrgain", true) || value.contains("21496", true)
         }
         for (index in primary?.let { associations[it] }.orEmpty()) {
             val prop = properties.getOrNull(index - 1) ?: continue
