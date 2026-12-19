@@ -110,15 +110,20 @@ internal object IsoBmffSeekableMetadataReader {
             }
         }
 
+        fun isGainMapAuxC(data: ByteArray): Boolean {
+            val value = data.toString(Charsets.US_ASCII)
+            return value.contains("gainmap", true) || value.contains("gain-map", true) ||
+                value.contains("hdrgain", true)
+        }
+        for (index in associations[primary].orEmpty()) {
+            val prop = properties.getOrNull(index - 1) ?: continue
+            if (prop.first == "auxC" && isGainMapAuxC(prop.second)) gainMap = true
+        }
         val linkedAux = references.filter { it.type == "auxl" && it.to == primary }.map { it.from }.toSet()
         for (aux in linkedAux) {
             for (index in associations[aux].orEmpty()) {
                 val prop = properties.getOrNull(index - 1) ?: continue
-                if (prop.first == "auxC") {
-                    val text = prop.second.toString(Charsets.US_ASCII)
-                    if (text.contains("gainmap", true) || text.contains("gain-map", true) ||
-                        text.contains("hdrgain", true)) gainMap = true
-                }
+                if (prop.first == "auxC" && isGainMapAuxC(prop.second)) gainMap = true
             }
         }
 
@@ -155,6 +160,8 @@ internal object IsoBmffSeekableMetadataReader {
                 } else if (item.type == "mime" && xmp == null) {
                     require(payload.isNotEmpty()) { "XMP item is empty." }
                     xmp = payload
+                    val xmpText = payload.toString(Charsets.UTF_8)
+                    if (xmpText.contains("hdrgm:", true) || xmpText.contains("GainMap", true)) gainMap = true
                 }
             } catch (e: Exception) {
                 warnings += "Could not extract associated metadata item ${item.id}: ${e.message ?: "invalid extent"}"
