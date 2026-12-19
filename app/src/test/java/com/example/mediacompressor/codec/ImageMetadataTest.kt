@@ -98,6 +98,20 @@ class ImageMetadataTest {
     }
 
     @Test
+    fun rejectsDuplicateJpegIccChunkSequence() {
+        val id = "ICC_PROFILE\\u0000".toByteArray()
+        val jpeg = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+            segment(0xE2, id + byteArrayOf(1, 2) + byteArrayOf(1, 2))
+            segment(0xE2, id + byteArrayOf(1, 2) + byteArrayOf(9, 9))
+            segment(0xE2, id + byteArrayOf(2, 2) + byteArrayOf(3, 4))
+            write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
+        }.toByteArray()
+
+        assertEquals(null, ImageMetadata.fromJpeg(jpeg.inputStream()).iccProfile)
+    }
+
+    @Test
     fun threadPolicyLeavesHeadroomAndBacksOffWhenHot() {
         assertEquals(7, EncoderThreadPolicy.recommended(8, 0))
         assertEquals(2, EncoderThreadPolicy.recommended(8, 3))
