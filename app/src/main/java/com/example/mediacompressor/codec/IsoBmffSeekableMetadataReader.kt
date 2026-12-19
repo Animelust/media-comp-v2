@@ -115,7 +115,7 @@ internal object IsoBmffSeekableMetadataReader {
             return value.contains("gainmap", true) || value.contains("gain-map", true) ||
                 value.contains("hdrgain", true)
         }
-        for (index in associations[primary].orEmpty()) {
+        for (index in primary?.let { associations[it] }.orEmpty()) {
             val prop = properties.getOrNull(index - 1) ?: continue
             if (prop.first == "auxC" && isGainMapAuxC(prop.second)) gainMap = true
         }
