@@ -370,7 +370,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
     basic.ysize = h;
     basic.bits_per_sample = 16;
     basic.exponent_bits_per_sample = 5;
-    basic.uses_original_profile = JXL_TRUE;
+    // Match the regular 8-bit path: keep the source profile for true lossless output;
+    // let libjxl use its internal coding space for distance-based compression.
+    basic.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
     basic.num_color_channels = 3;
     if (hasAlpha) {
         basic.num_extra_channels = 1;
