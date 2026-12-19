@@ -307,7 +307,7 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
 JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
-        jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
+        jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha, jboolean displayP3,
         jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     AndroidBitmapInfo info{};
     void* pixels = nullptr;
@@ -382,6 +382,10 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
     } else {
         JxlColorEncoding color;
         JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+        if (displayP3) {
+            color.primaries = JXL_PRIMARIES_P3;
+            color.white_point = JXL_WHITE_POINT_D65;
+        }
         if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS)
             return fail("SetColorEncoding failed");
     }
