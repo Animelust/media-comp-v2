@@ -31,6 +31,12 @@ object MediaQueueScheduler {
         )
     }
 
+    fun hasUnfinishedWork(context: Context, id: Long): Boolean =
+        runCatching {
+            WorkManager.getInstance(context).getWorkInfosByTag("$TAG-$id").get()
+                .any { !it.state.isFinished }
+        }.getOrDefault(true)
+
     fun cancel(context: Context, id: Long) {
         WorkManager.getInstance(context).cancelAllWorkByTag("$TAG-$id").result.get()
     }
