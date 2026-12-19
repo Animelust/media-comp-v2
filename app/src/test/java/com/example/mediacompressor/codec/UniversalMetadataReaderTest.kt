@@ -37,7 +37,7 @@ class UniversalMetadataReaderTest {
     @Test fun readsWebpExifIccAndXmp() {
         val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
         val icc = byteArrayOf(1, 2, 3)
-        val xmp = "<x:xmpmeta/>".toByteArray()
+        val xmp = "<x:xmpmeta><hdrgm:Version>1.0</hdrgm:Version></x:xmpmeta>".toByteArray()
         val chunks = ByteArrayOutputStream().apply {
             chunk("EXIF", exif)
             chunk("ICCP", icc)
