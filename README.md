@@ -130,3 +130,14 @@ The queue is stored in Room (`media-queue.db`) rather than only in the Activity-
 This is a first durable-queue implementation, not a claim of exactly-once encoding. A process can die after a file is written but before the database commit; the job may be encoded again. Output naming and MediaStore cleanup should be reviewed for duplicate handling. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
 
 Room schema migrations must be added before changing the database entity in future releases. The queue currently uses one worker per item; concurrency is governed by WorkManager and should be explicitly bounded after measuring memory and thermal behavior on target devices.
+
+
+## Image memory safety and high-resolution roadmap
+
+The current AVIF/JXL pipeline is still full-frame: Android decodes one full-resolution ARGB_8888 bitmap, and the native codecs may allocate additional frame buffers. The app therefore uses conservative pre-decode admission control rather than claiming to support arbitrary 200 MP inputs. Unit tests cover large-source rejection, normal-source admission, low-free-heap rejection and invalid dimensions.
+
+True tiled encoding is not a safe drop-in change for the current JNI API: AVIF and JPEG XL encoders are currently fed a complete frame, and simply encoding independent tiles would create multiple images rather than one standards-compliant image. A real streaming/tiled implementation needs codec-specific frame/tile integration, metadata and color-profile handling, edge-tile tests, and image-quality validation. Keep the existing full-frame path as fallback until that implementation passes device benchmarks.
+
+### APK build policy
+
+The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
