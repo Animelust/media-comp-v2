@@ -29,6 +29,28 @@ class ImageMemoryBudgetTest {
     }
 
     @Test
+    fun highPrecisionPathReservesMoreMemoryThanStandardBitmapPath() {
+        val standard = ImageMemoryBudget.evaluate(
+            width = 4_000,
+            height = 3_000,
+            maxHeapBytes = 1L * 1024 * 1024 * 1024,
+            freeHeapBytes = 512L * 1024 * 1024,
+        )
+        val highPrecision = ImageMemoryBudget.evaluate(
+            width = 4_000,
+            height = 3_000,
+            maxHeapBytes = 1L * 1024 * 1024 * 1024,
+            freeHeapBytes = 512L * 1024 * 1024,
+            highPrecision = true,
+        )
+
+        assertTrue(standard.allowed)
+        assertFalse(highPrecision.allowed)
+        assertTrue(highPrecision.estimatedWorkingBytes > standard.estimatedWorkingBytes)
+        assertTrue(highPrecision.maxPixels < standard.maxPixels)
+    }
+
+    @Test
     fun freeHeapConstrainsAdmissionEvenWhenMaxHeapIsLarge() {
         val decision = ImageMemoryBudget.evaluate(
             width = 8_000,
