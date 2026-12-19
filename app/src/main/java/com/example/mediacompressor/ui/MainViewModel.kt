@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +56,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val ids = AtomicLong(System.currentTimeMillis())
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { dao.recoverInterrupted() }
+        viewModelScope.launch(Dispatchers.IO) { dao.recoverInterrupted(); dao.observeAll().first().filter { it.status == "QUEUED" }.forEach { MediaQueueScheduler.enqueue(app, it.id) } }
         viewModelScope.launch {
             combine(dao.observeAll(), settings) { stored, ui ->
                 ui.copy(
@@ -132,21 +133,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun start() {
         viewModelScope.launch(Dispatchers.IO) {
-            dao.observeAll().collect { jobs ->
-                jobs.filter { it.status == "QUEUED" }.forEach { MediaQueueScheduler.enqueue(app, it.id) }
-                // Enqueue once per start action; collection is cancelled below after first snapshot.
-                return@collect
-            }
+            dao.observeAll().first().filter { it.status == "QUEUED" }.forEach { MediaQueueScheduler.enqueue(app, it.id) }
         }
     }
 
     fun cancel() {
         viewModelScope.launch(Dispatchers.IO) {
-            dao.observeAll().collect { jobs ->
-                jobs.filter { it.status == "QUEUED" || it.status == "RUNNING" }
-                    .forEach { MediaQueueScheduler.cancel(app, it.id) }
-                return@collect
-            }
+            dao.observeAll().first().filter { it.status == "QUEUED" || it.status == "RUNNING" }.forEach { MediaQueueScheduler.cancel(app, it.id) }
         }
     }
 
