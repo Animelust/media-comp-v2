@@ -66,7 +66,11 @@ internal object IsoBmffItemExtentResolver {
             }
             val length = if (extent.length > 0) extent.length else {
                 when (location.constructionMethod) {
-                    0 -> Math.subtractExact(source.size, absoluteStart)
+                    0 -> {
+                        val mdat = mdatPayloads.firstOrNull { it.contains(absoluteStart, 1) }
+                            ?: error("Implied extent does not start inside an mdat payload.")
+                        Math.subtractExact(Math.addExact(mdat.offset, mdat.length), absoluteStart)
+                    }
                     1 -> {
                         val idatRange = requireNotNull(idatPayload)
                         Math.subtractExact(Math.addExact(idatRange.offset, idatRange.length), absoluteStart)
