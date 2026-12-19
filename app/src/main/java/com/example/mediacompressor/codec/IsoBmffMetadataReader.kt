@@ -114,14 +114,18 @@ internal object IsoBmffMetadataReader {
                         )
                     }
                 }
-                "clli" -> if (payload.size >= 4) {
+                "clli" -> if (payload.size == 4) {
                     hdr = hdr.copy(
                         maxContentLightLevel = be16(payload, 0),
                         maxFrameAverageLightLevel = be16(payload, 2),
                     )
+                } else if (payload.isNotEmpty()) {
+                    warnings += "Ignoring malformed CLLI property with " + payload.size + " bytes."
                 }
                 "mdcv" -> if (payload.size == 24) {
                     hdr = hdr.copy(masteringDisplayMetadata = payload.copyOf())
+                } else if (payload.isNotEmpty()) {
+                    warnings += "Ignoring malformed mastering-display property with " + payload.size + " bytes."
                 }
                 "auxC" -> {
                     val text = payload.toString(Charsets.US_ASCII)
