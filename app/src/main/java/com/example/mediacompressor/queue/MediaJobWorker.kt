@@ -59,11 +59,12 @@ class MediaJobWorker(
         if (id < 0L) return Result.success()
 
         // A unique WorkRequest can be replayed after process death or duplicate enqueue.
-        // Claiming QUEUED -> RUNNING with one SQL UPDATE prevents a stale request from
-        // running a row that is already RUNNING, DONE, FAILED, CANCELLED or deleted.
+        // The serial WorkManager chain means a RUNNING row seen by a restarted worker
+        // is an interrupted attempt, not a concurrent active encode. Reclaim QUEUED or
+        // RUNNING atomically; terminal states and deleted rows remain no-ops.
         val initial = dao.get(id) ?: return Result.success()
-        if (initial.status != "QUEUED") return Result.success()
-        if (dao.claimQueued(id) != 1) return Result.success()
+        if (initial.status != "QUEUED" && initial.status != "RUNNING") return Result.success()
+        if (dao.claimQueuedOrInterrupted(id) != 1) return Result.success()
         val job = dao.get(id) ?: return Result.success()
 
         var encodedOutput: File? = null
