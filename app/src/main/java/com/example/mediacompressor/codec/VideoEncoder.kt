@@ -156,7 +156,8 @@ class VideoEncoder(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException,
                     ) {
-                        poller.cancel()
+                        finished = true
+                        poller?.cancel()
                         if (cont.isActive) cont.resumeWithException(exportException)
                     }
                 })
