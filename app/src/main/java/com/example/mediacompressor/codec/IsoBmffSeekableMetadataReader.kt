@@ -134,7 +134,7 @@ internal object IsoBmffSeekableMetadataReader {
             references.any { it.type == "cdsc" && it.from == item.id && it.to == primary }
         }
         if (metadataItems.isNotEmpty() && associated.isEmpty()) {
-            warnings += "Exif/XMP items exist, but none is linked to the primary image by cdsc; they were not copied."
+            warnings += "Exif/XMP items exist, but they are not linked to the primary image by cdsc; they were not copied."
         }
         var exif: ByteArray? = null
         var xmp: ByteArray? = null
