@@ -6,6 +6,7 @@
 #include <android/log.h>
 
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -28,6 +29,46 @@ namespace {
 jstring Err(JNIEnv* env, const std::string& msg) {
     LOGE("%s", msg.c_str());
     return env->NewStringUTF(msg.c_str());
+}
+
+float HalfToFloat(uint16_t half) {
+    const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
+    uint32_t exponent = (half >> 10) & 0x1Fu;
+    uint32_t mantissa = half & 0x03FFu;
+    uint32_t bits = 0;
+
+    if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = sign;
+        } else {
+            int unbiasedExponent = -14;
+            while ((mantissa & 0x0400u) == 0) {
+                mantissa <<= 1;
+                --unbiasedExponent;
+            }
+            mantissa &= 0x03FFu;
+            bits = sign |
+                (static_cast<uint32_t>(unbiasedExponent + 127) << 23) |
+                (mantissa << 13);
+        }
+    } else if (exponent == 0x1Fu) {
+        bits = sign | 0x7F800000u | (mantissa << 13);
+    } else {
+        bits = sign | ((exponent + 112u) << 23) | (mantissa << 13);
+    }
+
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+bool HalfToUnorm16(uint16_t half, uint16_t* output) {
+    const float value = HalfToFloat(half);
+    // PQ/HLG signal samples are normalized. Refuse extended or invalid values rather
+    // than silently clipping highlights or feeding NaN/Inf into the colour transform.
+    if (!std::isfinite(value) || value < 0.0f || value > 1.0f) return false;
+    *output = static_cast<uint16_t>(std::lround(value * 65535.0f));
+    return true;
 }
 
 bool WriteFile(const std::string& path, const uint8_t* data, size_t size) {
@@ -286,10 +327,49 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
     if (!bm.ok) return Err(env, bm.error);
 
     const uint32_t w = bm.info.width, h = bm.info.height;
+    if (static_cast<uint64_t>(w) * 8u > std::numeric_limits<uint32_t>::max())
+        return Err(env, "RGBA_F16 row stride exceeds libavif limits.");
+    const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (pixelCount > std::numeric_limits<size_t>::max() / 4u)
+        return Err(env, "RGBA_F16 bitmap is too large to encode safely.");
+
+    std::unique_ptr<uint16_t[]> packed(new (std::nothrow) uint16_t[pixelCount * 4u]);
+    if (!packed) return Err(env, "Not enough memory for the AVIF F16 conversion buffer.");
+
+    const auto* source = static_cast<const uint8_t*>(bm.pixels);
+    bool validSamples = true;
+    for (uint32_t y = 0; y < h && validSamples; ++y) {
+        const auto* row = reinterpret_cast<const uint16_t*>(
+            source + static_cast<size_t>(y) * bm.info.stride);
+        auto* destination = packed.get() + static_cast<size_t>(y) * w * 4u;
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t sourceOffset = static_cast<size_t>(x) * 4u;
+            const size_t destinationOffset = static_cast<size_t>(x) * 4u;
+            if (!HalfToUnorm16(row[sourceOffset], &destination[destinationOffset]) ||
+                !HalfToUnorm16(row[sourceOffset + 1], &destination[destinationOffset + 1]) ||
+                !HalfToUnorm16(row[sourceOffset + 2], &destination[destinationOffset + 2])) {
+                validSamples = false;
+                break;
+            }
+            if (hasAlpha) {
+                if (!HalfToUnorm16(row[sourceOffset + 3], &destination[destinationOffset + 3])) {
+                    validSamples = false;
+                    break;
+                }
+            } else {
+                destination[destinationOffset + 3] = 65535u;
+            }
+        }
+    }
+    bm.Unlock();
+    if (!validSamples) {
+        return Err(env, "RGBA_F16 AVIF input contains non-finite or out-of-range samples. The encoder will not silently clip HDR values.");
+    }
+
     avifImage* image = avifImageCreate(
         w, h, static_cast<uint32_t>(depth),
         yuv444 ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420);
-    if (!image) return Err(env, "avifImageCreate failed for F16 input");
+    if (!image) return Err(env, "avifImageCreate failed for F16 input.");
 
     image->colorPrimaries = static_cast<avifColorPrimaries>(colorPrimaries);
     image->transferCharacteristics = static_cast<avifTransferCharacteristics>(transfer);
@@ -300,16 +380,18 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
     avifRGBImageSetDefaults(&rgb, image);
     rgb.format = AVIF_RGB_FORMAT_RGBA;
     rgb.depth = 16;
-    rgb.isFloat = AVIF_TRUE;
-    rgb.pixels = static_cast<uint8_t*>(bm.pixels);
-    rgb.rowBytes = bm.info.stride;
+    rgb.isFloat = AVIF_FALSE;
+    rgb.pixels = reinterpret_cast<uint8_t*>(packed.get());
+    rgb.rowBytes = w * 8u;
     rgb.ignoreAlpha = hasAlpha ? AVIF_FALSE : AVIF_TRUE;
     rgb.alphaPremultiplied = hasAlpha ? AVIF_TRUE : AVIF_FALSE;
 
+    // libavif 1.3.0 supports integer RGB->YUV at 16-bit depth, but its float
+    // RGB->YUV implementation returns NOT_IMPLEMENTED. Convert Android binary16
+    // samples to 16-bit UNORM above, then use the supported integer conversion.
     avifResult res = avifImageRGBToYUV(image, &rgb);
-    bm.Unlock();
     if (res != AVIF_RESULT_OK) {
-        std::string m = std::string("F16 RGB->YUV failed: ") + avifResultToString(res);
+        std::string m = std::string("F16->UNORM16 RGB->YUV failed: ") + avifResultToString(res);
         avifImageDestroy(image);
         return Err(env, m);
     }
@@ -324,7 +406,7 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
     avifEncoder* enc = avifEncoderCreate();
     if (!enc) {
         avifImageDestroy(image);
-        return Err(env, "avifEncoderCreate failed for F16 input");
+        return Err(env, "avifEncoderCreate failed for F16 input.");
     }
     enc->quality = quality;
     enc->qualityAlpha = quality;
