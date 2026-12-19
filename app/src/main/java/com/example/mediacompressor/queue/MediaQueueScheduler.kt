@@ -24,7 +24,7 @@ object MediaQueueScheduler {
             .addTag("$TAG-$id")
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "$UNIQUE_PREFIX$id", ExistingWorkPolicy.APPEND_OR_REPLACE, request,
+            UNIQUE_QUEUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request,
         )
     }
 
