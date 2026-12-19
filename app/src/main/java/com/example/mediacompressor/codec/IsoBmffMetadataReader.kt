@@ -104,7 +104,24 @@ internal object IsoBmffMetadataReader {
                 "colr" -> {
                     val parsed = parseColourProperty(payload)
                     if (parsed.first != null) icc = parsed.first
-                    if (parsed.second != null) hdr = parsed.second!!
+                    if (parsed.second != null) {
+                        val colour = parsed.second!!
+                        hdr = hdr.copy(
+                            cicpPrimaries = colour.cicpPrimaries,
+                            cicpTransfer = colour.cicpTransfer,
+                            cicpMatrix = colour.cicpMatrix,
+                            fullRange = colour.fullRange,
+                        )
+                    }
+                }
+                "clli" -> if (payload.size >= 4) {
+                    hdr = hdr.copy(
+                        maxContentLightLevel = be16(payload, 0),
+                        maxFrameAverageLightLevel = be16(payload, 2),
+                    )
+                }
+                "mdcv" -> if (payload.size == 24) {
+                    hdr = hdr.copy(masteringDisplayMetadata = payload.copyOf())
                 }
                 "auxC" -> {
                     val text = payload.toString(Charsets.US_ASCII)
