@@ -53,7 +53,7 @@ class ExifUtilTest {
 
         val extracted = ExifUtil.extractFromJpeg(jpeg.inputStream())
 
-        assertArrayEquals(tiff, extracted)
+        assertArrayEquals(tiff, requireNotNull(extracted))
     }
 
     private fun tiff(littleEndian: Boolean, orientation: Int): ByteArray {
