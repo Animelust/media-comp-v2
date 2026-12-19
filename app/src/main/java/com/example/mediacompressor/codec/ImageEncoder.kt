@@ -70,14 +70,14 @@ class ImageEncoder(private val context: Context) {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, src)) { decoder, info, _ ->
-            val pixels = info.size.width.toLong() * info.size.height.toLong()
-            // Native AVIF/JXL paths allocate additional full-frame buffers. Reject oversized inputs
-            // before allocation instead of risking an app-process OOM on high-resolution camera shots.
-            val safePixels = (Runtime.getRuntime().maxMemory() / 16L).coerceAtLeast(2_000_000L)
-            require(pixels <= safePixels) {
-                "Image is ${info.size.width}×${info.size.height} (${pixels / 1_000_000} MP). " +
-                    "This build's full-resolution encoder is limited to about ${safePixels / 1_000_000} MP on this device. " +
-                    "Use a lower-resolution source; the original was not changed."
+            // Check before ImageDecoder allocates the full-resolution bitmap. The native AVIF/JXL
+            // paths also allocate full-frame working buffers, so use a conservative working-set budget.
+            val budget = ImageMemoryBudget.current(info.size.width, info.size.height)
+            require(budget.allowed) {
+                "Image is ${info.size.width}×${info.size.height} (${budget.sourcePixels / 1_000_000} MP). " +
+                    "Estimated encoder working set is ${budget.estimatedWorkingBytes / (1024 * 1024)} MiB; " +
+                    "the current safe limit on this device is about ${budget.maxPixels / 1_000_000} MP. " +
+                    "Try a smaller source for now. The original was not changed."
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
