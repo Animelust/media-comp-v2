@@ -48,6 +48,9 @@ interface MediaJobDao {
     @Query("DELETE FROM media_jobs WHERE status IN ('DONE', 'FAILED', 'CANCELLED')")
     suspend fun clearFinished()
 
+    @Query("UPDATE media_jobs SET status = 'CANCELLED', note = 'Cancelled', updatedAt = :now WHERE status IN ('QUEUED', 'RUNNING')")
+    suspend fun cancelActive(now: Long = System.currentTimeMillis())
+
     @Query("UPDATE media_jobs SET status = 'QUEUED', progress = 0, note = 'Recovered after app restart', updatedAt = :now WHERE status = 'RUNNING'")
     suspend fun recoverInterrupted(now: Long = System.currentTimeMillis())
 }
