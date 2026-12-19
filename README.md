@@ -141,3 +141,20 @@ True tiled encoding is not a safe drop-in change for the current JNI API: AVIF a
 ### APK build policy
 
 The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
+
+
+## Image quality, metadata and HDR preservation
+
+The quality/metadata work is being introduced conservatively:
+
+- AVIF and JPEG XL native entry points accept the original JPEG EXIF TIFF payload, complete assembled ICC profile, and standard XMP packet. JPEG XL also retains the existing reversible JPEG-to-JXL path, which stores the JPEG reconstruction data.
+- EXIF orientation is reset only because Android's decoder applies the orientation to the pixel buffer. Other EXIF fields are retained.
+- JPEG ICC APP2 chunks are reassembled in sequence order. The metadata reader parses only header segments and does not buffer the compressed image stream.
+- Encoder thread count is capped to leave CPU capacity for Android and is reduced when Android reports moderate, severe, or critical thermal status. It does not attempt to force the phone beyond its thermal limits.
+- The encoder still uses CPU-based libaom/libjxl for AVIF/JXL. GPU acceleration is not claimed; the platform HEIC path is delegated to Android's hardware/software codec implementation.
+
+**HDR is not yet encoded end-to-end.** The current bitmap/JNI path is 8-bit RGBA and cannot preserve HDR pixel precision, PQ/HLG transfer functions, or Ultra HDR gain maps. Known PQ/HLG colour spaces and standard XMP gain-map markers are rejected rather than silently converted to SDR. This is a safety guard, not full HDR support. Extended XMP, gain-map variants without the standard markers, HEIF/AVIF source metadata, and non-JPEG EXIF/ICC extraction are not yet covered.
+
+The next HDR milestone must replace the 8-bit bitmap bridge with a high-bit-depth frame path, carry source CICP and ICC data into the codec, preserve mastering-display/content-light metadata and gain maps where the destination format supports them, and verify decoded HDR output on real devices. Until that work and round-trip tests exist, do not treat this branch as HDR-preserving.
+
+The Archive preset is mathematically lossless only for the codecs/paths that explicitly implement lossless encoding. It does not guarantee a smaller file than the source, and the HEIC platform encoder remains lossy even at its highest quality setting.
