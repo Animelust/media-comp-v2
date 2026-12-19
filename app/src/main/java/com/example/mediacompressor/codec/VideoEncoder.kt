@@ -39,6 +39,7 @@ data class VideoInfo(
     val fps: Float,
     val bitrate: Long,
     val durationMs: Long,
+    val hasHdrColor: Boolean = false,
 )
 
 object VideoProbe {
@@ -51,32 +52,52 @@ object VideoProbe {
             val height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
             val bitrate = meta(MediaMetadataRetriever.METADATA_KEY_BITRATE)
             val duration = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            return VideoInfo(width, height, frameRate(context, uri), bitrate, duration)
+            val track = readVideoTrack(context, uri)
+            return VideoInfo(width, height, track.frameRate, bitrate, duration, track.hasHdrColor)
         } finally {
             retriever.release()
         }
     }
 
-    private fun frameRate(context: Context, uri: Uri): Float {
+    private data class VideoTrackInfo(val frameRate: Float, val hasHdrColor: Boolean)
+
+    private fun readVideoTrack(context: Context, uri: Uri): VideoTrackInfo {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
             for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
-                    f.containsKey(MediaFormat.KEY_FRAME_RATE)
-                ) {
-                    return runCatching { f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
-                        .getOrElse { f.getFloat(MediaFormat.KEY_FRAME_RATE) }
-                }
+                val format = extractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+
+                val fps = if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
+                        .getOrElse { runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(30f) }
+                } else 30f
+                val transfer = if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
+                } else null
+                // Presence of static HDR metadata is itself a conservative HDR signal.
+                val hasStaticHdrInfo = format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)
+                return VideoTrackInfo(
+                    fps.takeIf { it.isFinite() && it > 0f } ?: 30f,
+                    VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo),
+                )
             }
         } catch (_: Exception) {
-            // fall through
+            // Fall through to a conservative SDR assumption only when no HDR signal could be read.
         } finally {
             extractor.release()
         }
-        return 30f
+        return VideoTrackInfo(30f, false)
     }
+}}
+
+/** HDR video is blocked until the Media3 export path has verified preservation end-to-end. */
+internal object VideoHdrPolicy {
+    fun isHdr(transfer: Int?, hasStaticHdrInfo: Boolean): Boolean =
+        hasStaticHdrInfo ||
+            transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+            transfer == MediaFormat.COLOR_TRANSFER_HLG
 }
 
 /** Pure bitrate policy so its bounds can be covered by local unit tests. */
@@ -119,6 +140,9 @@ class VideoEncoder(private val context: Context) {
         unavailableReason(codec)?.let { error(it) }
         val info = VideoProbe.probe(context, src)
         require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
+        require(!info.hasHdrColor) {
+            "HDR video (PQ/HLG or static HDR metadata) was detected. The current Media3 export path does not yet verify HDR colour, transfer-function and static-metadata preservation, so conversion was blocked to avoid silently flattening or mis-tagging the video."
+        }
 
         if (codec == VideoCodec.AV1 && !CodecSupport.hasEncoder(VideoCodec.AV1.mime)) {
             Av1SoftwareEngine.encode(context, src, quality, out, info.durationMs, onProgress)
