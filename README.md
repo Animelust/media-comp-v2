@@ -158,3 +158,12 @@ The quality/metadata work is being introduced conservatively:
 The next HDR milestone must replace the 8-bit bitmap bridge with a high-bit-depth frame path, carry source CICP and ICC data into the codec, preserve mastering-display/content-light metadata and gain maps where the destination format supports them, and verify decoded HDR output on real devices. Until that work and round-trip tests exist, do not treat this branch as HDR-preserving.
 
 The Archive preset is mathematically lossless only for the codecs/paths that explicitly implement lossless encoding. It does not guarantee a smaller file than the source, and the HEIC platform encoder remains lossy even at its highest quality setting.
+
+
+### High-precision JPEG XL path (experimental)
+
+The JPEG XL path now has a separate JNI entry point for Android `RGBA_F16` bitmaps. It passes IEEE-754 binary16 channel samples to libjxl as `JXL_TYPE_FLOAT16`, advertises 16-bit samples with 5 exponent bits, and carries the EXIF/XMP/ICC payloads through the JXL container. This avoids the previous unconditional conversion of every decoded source to 8-bit ARGB.
+
+For sources that Android exposes as BT.2020 PQ/HLG, the app requests the source colour space from ImageDecoder and requires an F16 bitmap plus an extractable ICC profile. If either condition is missing, conversion stops rather than silently treating the pixels as SDR. This is a guarded first HDR-capable route, not a complete guarantee for every HDR container: ImageDecoder may not expose container mastering-display/content-light metadata or gain maps, and the current JPEG metadata reader does not parse HEIF/AVIF CICP or auxiliary images. Standard JPEG Ultra HDR gain-map XMP remains rejected.
+
+The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding path is claimed. The F16 JPEG XL path needs native compilation, sample round-trip tests, and real-device validation before it should be considered production-ready.
