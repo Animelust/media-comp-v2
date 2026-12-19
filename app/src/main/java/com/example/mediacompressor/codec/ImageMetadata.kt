@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 
 /**
  * Metadata carried by JPEG APP segments. Payloads are retained byte-for-byte; EXIF orientation
@@ -86,11 +87,12 @@ data class ImageMetadata(
             } else null
             val extendedGuid = xmp?.toString(Charsets.UTF_8)
                 ?.let { EXTENDED_XMP_GUID.find(it)?.groupValues?.get(1)?.uppercase() }
-            val completeExtendedXmp = extendedGuid?.let { extendedXmp[it]?.assemble() }
+            val completeExtendedXmp = extendedGuid?.let { guid -> extendedXmp[guid]?.assemble(guid) }
             return ImageMetadata(exif, icc, completeExtendedXmp ?: xmp)
         }
 
         private const val MAX_EXTENDED_XMP_BYTES = 16 * 1024 * 1024
+        private const val HEX = "0123456789ABCDEF"
         private val EXIF_ID = byteArrayOf(0x45, 0x78, 0x69, 0x66, 0, 0)
         private val XMP_ID = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.US_ASCII)
         private val XMP_EXT_ID = "http://ns.adobe.com/xmp/extension/\u0000".toByteArray(Charsets.US_ASCII)
@@ -112,7 +114,7 @@ data class ImageMetadata(
                 else chunks[offset] = bytes
             }
 
-            fun assemble(): ByteArray? {
+            fun assemble(expectedGuid: String): ByteArray? {
                 if (invalid) return null
                 val result = ByteArray(totalLength)
                 var expectedOffset = 0
@@ -121,7 +123,17 @@ data class ImageMetadata(
                     System.arraycopy(bytes, 0, result, offset, bytes.size)
                     expectedOffset += bytes.size
                 }
-                return result.takeIf { expectedOffset == totalLength }
+                if (expectedOffset != totalLength) return null
+                // Adobe's HasExtendedXMP GUID is the uppercase MD5 of the complete packet.
+                val digest = MessageDigest.getInstance("MD5").digest(result)
+                val hex = buildString(digest.size * 2) {
+                    for (byte in digest) {
+                        val value = byte.toInt() and 0xFF
+                        append(HEX[value ushr 4])
+                        append(HEX[value and 0x0F])
+                    }
+                }
+                return result.takeIf { hex == expectedGuid }
             }
         }
 
