@@ -4,9 +4,9 @@ Re-encodes photos to **AVIF**, **JPEG XL** or **HEIC**, and videos to **H.265/HE
 near-lossless quality at a smaller size. Kotlin + Jetpack Compose UI, native C++ for the codecs that Android
 doesn't provide.
 
-> **Status: prototype under active validation.** A feature branch adds a redesigned UI, queue handling improvements,
-> runtime encoder diagnostics, and large-image memory guards. GitHub Actions is configured to build pull requests,
-> but a successful build and physical-device test are still required before treating this as release-ready.
+> **Status: prototype under active validation.** Feature branches add a redesigned UI, queue handling improvements,
+> runtime encoder diagnostics, large-image memory guards and experimental metadata/HDR handling. The APK workflow is
+> manual-only; no successful full build or physical-device validation is claimed.
 
 ## Samsung Galaxy S25 Ultra target
 
@@ -66,7 +66,7 @@ Software AV1 on a phone is very slow.
 - Foreground service type is selected by Android version: `mediaProcessing` on Android 15+ and the declared `dataSync` fallback on older supported versions. Android can still enforce foreground-service time budgets.
 - Native AVIF/JXL encoder and parallel-runner allocations are checked before use; failures return actionable errors instead of dereferencing null allocations.
 - Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
-- CI runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs.
+- The manual `Build APK` workflow runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs. It is not triggered by pushes or pull requests.
 
 The queue now uses Room plus WorkManager foreground workers. Queue records and conversion settings survive Activity recreation and process death; stale RUNNING records are recovered and queued work is rescheduled on app startup. Jobs are chained serially to limit simultaneous high-memory encodes. This is a first durable implementation, not exactly-once processing: a process death around output publication can still cause a repeated encode, and source URI access depends on persistable provider grants.
 
@@ -107,9 +107,9 @@ Continue development on feature branches and merge through pull requests. Avoid 
 
 ## Known limitations
 
-- **Metadata:** EXIF is carried over for JPEG sources only. HEIC/PNG sources lose EXIF. XMP is not copied.
+- **Metadata:** JPEG/PNG/WebP readers extract supported EXIF, ICC and standard XMP. HEIF/AVIF EXIF/XMP item extraction requires a seekable file descriptor and a primary-image `cdsc` relationship; non-seekable providers fall back to the stream parser and do not extract those item payloads. AVIF/JXL writers accept EXIF/ICC/XMP; the current HEIC writer accepts EXIF only. MakerNote/GPS round-trip fidelity is not yet verified.
 - **Android 14+ Ultra HDR JPEGs and motion photos:** only the base SDR image is converted; gain map / video are dropped.
-- **Color:** only sRGB and Display P3 are tagged; other color spaces are converted to sRGB. HEIC is always sRGB.
+- **Color:** source CICP/ICC parsing is being expanded. Unsupported colour spaces are rejected where the encoder cannot describe them safely. HEIC output remains an SDR/sRGB platform path.
 - **Memory:** photos are decoded at full resolution (RGBA, 4 bytes/pixel); very large panoramas may run out of memory.
 - **Output location:** `Downloads/Compressed` (MediaStore's image collection rejects `image/jxl`).
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
@@ -173,14 +173,14 @@ The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding 
 
 ### Universal metadata reader — implementation status
 
-A format-neutral metadata model and bounded container reader are now being added on `feature/universal-metadata-hdr-pipeline`:
+A format-neutral metadata model and bounded container reader are implemented on `feature/universal-metadata-hdr-pipeline`:
 
 - **JPEG:** existing APP1/APP2 parser supplies EXIF, standard XMP and fully reassembled ICC; gain-map XMP marker detection is retained.
 - **PNG:** reads eXIf, iCCP (including bounded decompression), Adobe XMP in iTXt, and cICP primaries/transfer/matrix/range signalling.
 - **WebP:** reads EXIF, ICCP and XMP RIFF chunks.
-- **HEIC/AVIF:** parses the bounded `meta` box, `pitm`, `ipco` and `ipma` structures; extracts primary-item `colr` ICC profiles and `nclx` CICP primaries/transfer/matrix/range; detects gain-map auxiliary type markers. Exif/XMP item payloads still require `infe`/`iloc` extent resolution and `iref` relationship parsing, which are not implemented.
+- **HEIC/AVIF:** parses the bounded `meta` box, `pitm`, `ipco` and `ipma`; extracts primary-item `colr` ICC and `nclx` CICP signalling; and detects linked gain-map auxiliary markers. With a seekable descriptor, it resolves `iloc` method 0 (`mdat`) and method 1 (`idat`) extents, follows `cdsc` links to the primary image, extracts Exif TIFF and XMP payloads, and applies the HEIF Exif offset prefix. Metadata items without a primary-image relationship are not copied.
 - EXIF orientation is normalized after Android has applied pixel orientation. Raw container wrappers are not copied blindly between formats.
 
 The encoder now asks this reader for source metadata instead of only parsing JPEG. The current codec writers still have different capabilities: AVIF/JXL accept EXIF/ICC/XMP, while HEIC currently receives EXIF only. Metadata extraction for PNG/WebP is implemented in the reader, but end-to-end preservation must still be verified for each output codec.
 
-**Not complete yet:** HEIF/AVIF Exif/XMP item extraction through `infe`/`iloc`/`iref`; extended XMP; full GPS/MakerNote round-trip verification; 10-bit/16-bit source decode and AVIF/HEIC high-bit-depth frame submission; mastering-display/content-light metadata propagation; actual gain-map image extraction, association and encoding. Gain-map auxiliary type detection is a safety signal only, not gain-map preservation. Do not describe these as supported until the corresponding codec paths and round-trip tests land.
+**Not complete yet:** HEIF/AVIF Exif/XMP extraction is available only through seekable descriptors and remains unvalidated against a broad corpus of real camera files; extended XMP; full GPS/MakerNote round-trip verification; 10-bit/16-bit source decode and AVIF/HEIC high-bit-depth frame submission; mastering-display/content-light metadata propagation; actual gain-map image extraction, association and encoding. Gain-map auxiliary type detection is a safety signal only, not gain-map preservation. The new parser tests have not yet been run in this environment.
