@@ -322,20 +322,23 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
     const uint32_t channels = hasAlpha ? 4 : 3;
     std::vector<uint16_t> packed(static_cast<size_t>(w) * h * channels);
     const auto* src = static_cast<const uint8_t*>(pixels);
+    bool containsNonFiniteSample = false;
     for (uint32_t y = 0; y < h; ++y) {
         const auto* row = reinterpret_cast<const uint16_t*>(src + static_cast<size_t>(y) * info.stride);
         auto* dst = packed.data() + static_cast<size_t>(y) * w * channels;
-        if (hasAlpha) {
-            memcpy(dst, row, static_cast<size_t>(w) * 8);
-        } else {
-            for (uint32_t x = 0; x < w; ++x) {
-                dst[x * 3] = row[x * 4];
-                dst[x * 3 + 1] = row[x * 4 + 1];
-                dst[x * 3 + 2] = row[x * 4 + 2];
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint16_t* pixel = row + static_cast<size_t>(x) * 4;
+            // IEEE-754 binary16 uses an all-ones exponent for NaN and infinity.
+            // libjxl explicitly rejects non-finite floating-point input samples.
+            for (uint32_t c = 0; c < channels; ++c) {
+                if ((pixel[c] & 0x7c00u) == 0x7c00u) containsNonFiniteSample = true;
+                dst[static_cast<size_t>(x) * channels + c] = pixel[c];
             }
         }
     }
     AndroidBitmap_unlockPixels(env, bitmap);
+    if (containsNonFiniteSample)
+        return Err(env, "RGBA_F16 bitmap contains NaN or infinity; JPEG XL encoding was stopped");
 
     JxlEncoder* enc = JxlEncoderCreate(nullptr);
     if (!enc) return Err(env, "JxlEncoderCreate failed");
