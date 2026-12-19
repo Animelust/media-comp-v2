@@ -86,9 +86,12 @@ object VideoProbe {
                 // when the transfer key is missing or stripped by the extractor.
                 val hasStaticHdrInfo = format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)
                 val mime = format.getString(MediaFormat.KEY_MIME)
-                val metadataReadable = (!hasTransferKey || transfer != null) &&
-                    (!hasStandardKey || standard != null) &&
-                    !(standard == MediaFormat.COLOR_STANDARD_BT2020 && transfer == null)
+                val metadataReadable = VideoHdrPolicy.isColorMetadataReadable(
+                    hasTransferKey,
+                    transfer,
+                    hasStandardKey,
+                    standard,
+                )
                 return VideoTrackInfo(
                     fps.takeIf { it.isFinite() && it > 0f } ?: 30f,
                     VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo, mime),
@@ -112,6 +115,16 @@ internal object VideoHdrPolicy {
             transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
             transfer == MediaFormat.COLOR_TRANSFER_HLG ||
             mime?.contains("dolby-vision", ignoreCase = true) == true
+
+    fun isColorMetadataReadable(
+        hasTransferKey: Boolean,
+        transfer: Int?,
+        hasStandardKey: Boolean,
+        standard: Int?,
+    ): Boolean =
+        (!hasTransferKey || transfer != null) &&
+            (!hasStandardKey || standard != null) &&
+            !(standard == MediaFormat.COLOR_STANDARD_BT2020 && transfer == null)
 }
 
 /** Pure bitrate policy so its bounds can be covered by local unit tests. */
