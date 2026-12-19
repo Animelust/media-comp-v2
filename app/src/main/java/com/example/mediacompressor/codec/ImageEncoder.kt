@@ -38,6 +38,9 @@ class ImageEncoder(private val context: Context) {
         // Preserve supported JPEG APP metadata before decoding.
         val metadata = if (isJpeg) cr.openInputStream(src)?.use { ImageMetadata.fromJpeg(it) } ?: ImageMetadata() else ImageMetadata()
 
+        require(!metadata.hasHdrGainMap) {
+            "This JPEG contains Ultra HDR gain-map metadata. The current pixel pipeline cannot preserve its HDR image, so conversion was stopped to avoid silently flattening it."
+        }
         val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC)
         try {
             val hasAlpha = bitmap.hasAlpha()
@@ -93,6 +96,11 @@ class ImageEncoder(private val context: Context) {
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
+            val hdrPq = ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+            val hdrHlg = ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+            require(cs != hdrPq && cs != hdrHlg) {
+                "This image uses an HDR transfer function (PQ/HLG). HDR-preserving encoding is not implemented yet, so conversion was stopped rather than reducing it to SDR."
+            }
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
             if (!keepNative) decoder.setTargetColorSpace(srgb) // only sRGB / Display P3 are tagged correctly in the output
         }
