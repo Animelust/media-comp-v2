@@ -37,8 +37,9 @@ object MediaQueueScheduler {
                 .any { !it.state.isFinished }
         }.getOrDefault(true)
 
-    fun cancel(context: Context, id: Long) {
-        WorkManager.getInstance(context).cancelAllWorkByTag("$TAG-$id").result.get()
+    /** Cancels the shared serial queue once, avoiding per-item cancellation of dependent work. */
+    fun cancelAll(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_QUEUE).result.get()
     }
 
     const val TAG = "media-encoding"
