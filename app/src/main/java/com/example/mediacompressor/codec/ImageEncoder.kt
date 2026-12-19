@@ -38,6 +38,11 @@ class ImageEncoder(private val context: Context) {
 
         // Preserve supported JPEG APP metadata before decoding.
         val metadata = readSourceMetadata(src)
+        if (format == ImageFormat.AVIF || format == ImageFormat.JXL) {
+            require(metadata.iccProfile == null || IccProfileUtil.isPlausibleRgbProfile(metadata.iccProfile)) {
+                "The source ICC profile is malformed or does not describe RGB samples. The decoder produces RGB pixels, so attaching this profile could mis-tag the output. Conversion was stopped."
+            }
+        }
 
         require(!metadata.hdr.hasGainMap) {
             "This source contains HDR gain-map metadata or an unresolved extended-XMP reference. The current pixel pipeline cannot prove that its auxiliary image is preserved, so conversion was stopped rather than risk flattening HDR."
