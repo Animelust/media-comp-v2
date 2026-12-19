@@ -70,7 +70,7 @@ class ImageMetadataTest {
     @Test
     fun rejectsCompleteExtendedXmpWithIncorrectGuidHash() {
         val expected = "<x:xmpmeta>expected packet</x:xmpmeta>".toByteArray()
-        val actual = "<x:xmpmeta>forged--packet</x:xmpmeta>".toByteArray()
+        val actual = "<x:xmpmeta>imposter packet</x:xmpmeta>".toByteArray()
         assertEquals(expected.size, actual.size)
         val guid = md5Guid(expected)
         val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
