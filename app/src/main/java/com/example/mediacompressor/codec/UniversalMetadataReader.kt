@@ -75,9 +75,8 @@ object UniversalMetadataReader {
             val brands = prefix.copyOfRange(8, minOf(prefix.size, 32)).toString(Charsets.US_ASCII)
             val avif = brands.contains("avif") || brands.contains("avis")
             val format = if (avif) SourceImageFormat.AVIF else SourceImageFormat.HEIC
-            return ContainerMetadata(format, warnings = listOf(
-                "ISO-BMFF container detected. EXIF/XMP/ICC and HDR item properties require complete meta/iloc/iref/iprp parsing; no container metadata was copied."
-            ))
+            val stream = if (markable) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input)
+            return IsoBmffMetadataReader.read(stream, format)
         }
         return ContainerMetadata(SourceImageFormat.UNKNOWN, warnings = listOf("Unrecognized image container."))
     }
