@@ -29,6 +29,7 @@ data class ImageMetadata(
             var xmp: ByteArray? = null
             val iccParts = sortedMapOf<Int, ByteArray>()
             var iccTotal = 0
+            val extendedXmp = mutableMapOf<String, ExtendedXmpSet>()
             val stream = DataInputStream(BufferedInputStream(input))
             try {
                 if (stream.readUnsignedShort() != 0xFFD8) return ImageMetadata()
@@ -62,6 +63,11 @@ data class ImageMetadata(
                         exif = ExifUtil.withOrientationReset(payload.copyOfRange(EXIF_ID.size, payload.size))
                     } else if (marker == 0xE1 && payload.startsWith(XMP_ID) && xmp == null) {
                         xmp = payload.copyOfRange(XMP_ID.size, payload.size)
+                    } else if (marker == 0xE1 && payload.startsWith(XMP_EXT_ID)) {
+                        parseExtendedXmpSegment(payload)?.let { (guid, totalLength, offset, bytes) ->
+                            val set = extendedXmp.getOrPut(guid) { ExtendedXmpSet(totalLength) }
+                            set.add(totalLength, offset, bytes)
+                        }
                     } else if (marker == 0xE2 && payload.startsWith(ICC_ID) && payload.size >= ICC_ID.size + 2) {
                         val sequence = payload[ICC_ID.size].toInt() and 0xFF
                         val total = payload[ICC_ID.size + 1].toInt() and 0xFF
@@ -78,12 +84,67 @@ data class ImageMetadata(
             val icc = if (iccTotal > 0 && iccParts.size == iccTotal) {
                 ByteArrayOutputStream().apply { for (i in 1..iccTotal) write(iccParts.getValue(i)) }.toByteArray()
             } else null
-            return ImageMetadata(exif, icc, xmp)
+            val extendedGuid = xmp?.toString(Charsets.UTF_8)
+                ?.let { EXTENDED_XMP_GUID.find(it)?.groupValues?.get(1)?.uppercase() }
+            val completeExtendedXmp = extendedGuid?.let { extendedXmp[it]?.assemble() }
+            return ImageMetadata(exif, icc, completeExtendedXmp ?: xmp)
         }
 
+        private const val MAX_EXTENDED_XMP_BYTES = 16 * 1024 * 1024
         private val EXIF_ID = byteArrayOf(0x45, 0x78, 0x69, 0x66, 0, 0)
         private val XMP_ID = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.US_ASCII)
+        private val XMP_EXT_ID = "http://ns.adobe.com/xmp/extension/\u0000".toByteArray(Charsets.US_ASCII)
+        private val EXTENDED_XMP_GUID = Regex("""HasExtendedXMP\\s*=\\s*["']([0-9A-Fa-f]{32})["']""")
         private val ICC_ID = "ICC_PROFILE\u0000".toByteArray(Charsets.US_ASCII)
+
+        private data class ExtendedXmpSet(val totalLength: Int) {
+            private val chunks = sortedMapOf<Int, ByteArray>()
+            private var invalid = false
+
+            fun add(declaredLength: Int, offset: Int, bytes: ByteArray) {
+                if (declaredLength != totalLength || offset < 0 || bytes.isEmpty() ||
+                    offset > totalLength || bytes.size > totalLength - offset) {
+                    invalid = true
+                    return
+                }
+                val previous = chunks[offset]
+                if (previous != null && !previous.contentEquals(bytes)) invalid = true
+                else chunks[offset] = bytes
+            }
+
+            fun assemble(): ByteArray? {
+                if (invalid) return null
+                val result = ByteArray(totalLength)
+                var expectedOffset = 0
+                for ((offset, bytes) in chunks) {
+                    if (offset != expectedOffset || bytes.isEmpty() || bytes.size > totalLength - expectedOffset) return null
+                    System.arraycopy(bytes, 0, result, offset, bytes.size)
+                    expectedOffset += bytes.size
+                }
+                return result.takeIf { expectedOffset == totalLength }
+            }
+        }
+
+        private fun parseExtendedXmpSegment(payload: ByteArray): Quadruple<String, Int, Int, ByteArray>? {
+            val headerEnd = XMP_EXT_ID.size
+            if (payload.size < headerEnd + 40) return null
+            val guid = String(payload, headerEnd, 32, Charsets.US_ASCII).uppercase()
+            if (!guid.matches(Regex("[0-9A-F]{32}"))) return null
+            val totalLength = readU32(payload, headerEnd + 32)
+            val offset = readU32(payload, headerEnd + 36)
+            if (totalLength <= 0L || totalLength > MAX_EXTENDED_XMP_BYTES || offset > totalLength) return null
+            val bytes = payload.copyOfRange(headerEnd + 40, payload.size)
+            if (bytes.isEmpty() || bytes.size.toLong() > totalLength - offset) return null
+            return Quadruple(guid, totalLength.toInt(), offset.toInt(), bytes)
+        }
+
+        private fun readU32(data: ByteArray, offset: Int): Long =
+            ((data[offset].toLong() and 0xFF) shl 24) or
+                ((data[offset + 1].toLong() and 0xFF) shl 16) or
+                ((data[offset + 2].toLong() and 0xFF) shl 8) or
+                (data[offset + 3].toLong() and 0xFF)
+
+        private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
         private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
             size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
     }
