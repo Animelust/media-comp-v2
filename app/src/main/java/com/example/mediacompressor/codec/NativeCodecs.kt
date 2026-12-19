@@ -24,6 +24,8 @@ object NativeCodecs {
         colorPrimaries: Int,
         transfer: Int,
         exif: ByteArray?,
+        icc: ByteArray?,
+        xmp: ByteArray?,
         threads: Int,
     ): String?
 
@@ -36,6 +38,9 @@ object NativeCodecs {
         hasAlpha: Boolean,
         displayP3: Boolean,
         exif: ByteArray?,
+        icc: ByteArray?,
+        xmp: ByteArray?,
+        threads: Int,
     ): String?
 
     /** Reversible JPEG -> JPEG XL; the original JPEG can be reconstructed bit-for-bit. */
