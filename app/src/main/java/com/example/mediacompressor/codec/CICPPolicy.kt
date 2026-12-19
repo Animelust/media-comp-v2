@@ -3,8 +3,9 @@ package com.example.mediacompressor.codec
 /** Pure validation rules for CICP tags attached to decoded RGB samples. */
 internal object CICPPolicy {
     fun isSupported(primaries: Int, transfer: Int): Boolean =
-        primaries in setOf(1, 9, 12) &&
-            transfer in setOf(1, 8, 13, 16, 17, 18)
+        (primaries == 1 || primaries == 9 || primaries == 12) &&
+            (transfer == 1 || transfer == 8 || transfer == 13 ||
+                transfer == 16 || transfer == 17 || transfer == 18)
 
     /**
      * If a container provides any CICP information, require a complete supported pair and
