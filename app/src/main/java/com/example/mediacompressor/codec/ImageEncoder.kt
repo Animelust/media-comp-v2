@@ -125,6 +125,14 @@ class ImageEncoder(private val context: Context) {
                     require(!isHdr || bitmap.config == Bitmap.Config.RGBA_F16) {
                         "Android did not return a 16-bit float bitmap for this HDR source. Conversion stopped to avoid reducing precision."
                     }
+                    if (isHdr && !hasExplicitProfile) {
+                        require(
+                            (sourceIsPq && cicpPrimaries == 9 && cicpTransfer == 16) ||
+                                (sourceIsHlg && cicpPrimaries == 9 && cicpTransfer == 18)
+                        ) {
+                            "Without an ICC profile, HDR encoding currently requires Android's matching BT.2020 PQ/HLG F16 colour space and CICP signalling. Conversion stopped rather than attaching an unverified HDR profile."
+                        }
+                    }
                     require(hasExplicitProfile || hasSupportedBuiltInProfile || hasSupportedCicp) {
                         "The source colour space has no extractable ICC profile and no supported CICP description. Conversion stopped to avoid writing incorrect colour metadata."
                     }
