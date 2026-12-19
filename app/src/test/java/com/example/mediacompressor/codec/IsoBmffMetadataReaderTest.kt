@@ -38,7 +38,12 @@ class IsoBmffMetadataReaderTest {
     @Test fun readsPrimaryItemClliAndMasteringDisplayMetadata() {
         val nclx = box("colr", "nclx".toByteArray() + byteArrayOf(0, 9, 0, 16, 0, 9, 0x80.toByte()))
         val clli = box("clli", byteArrayOf(0x03, 0xE8.toByte(), 0x01, 0xF4.toByte()))
-        val mdcv = box("mdcv", ByteArray(24) { (it + 1).toByte() })
+        val mdcvPayload = ByteArray(24).apply {
+            repeat(8) { this[it * 2] = 0x20; this[it * 2 + 1] = 0 }
+            putU32(16, 10_000_000)
+            putU32(20, 500_000)
+        }
+        val mdcv = box("mdcv", mdcvPayload)
         val ipco = box("ipco", nclx + clli + mdcv)
         val pitm = box("pitm", byteArrayOf(0,0,0,0,0,1))
         val ipma = box("ipma", byteArrayOf(
@@ -52,7 +57,7 @@ class IsoBmffMetadataReaderTest {
 
         assertEquals(1000, result.hdr.maxContentLightLevel)
         assertEquals(500, result.hdr.maxFrameAverageLightLevel)
-        assertArrayEquals(ByteArray(24) { (it + 1).toByte() }, result.hdr.masteringDisplayMetadata)
+        assertArrayEquals(mdcvPayload, result.hdr.masteringDisplayMetadata)
     }
 
     @Test fun detectsIso21496TmapItemWithoutAuxiliaryAuxCProperty() {
@@ -124,6 +129,13 @@ class IsoBmffMetadataReaderTest {
         val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
         val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
         assertTrue(result.warnings.any { it.contains("iloc item locations") })
+    }
+
+    private fun ByteArray.putU32(offset: Int, value: Int) {
+        this[offset] = (value ushr 24).toByte()
+        this[offset + 1] = (value ushr 16).toByte()
+        this[offset + 2] = (value ushr 8).toByte()
+        this[offset + 3] = value.toByte()
     }
 
     private fun box(type: String, payload: ByteArray): ByteArray {
