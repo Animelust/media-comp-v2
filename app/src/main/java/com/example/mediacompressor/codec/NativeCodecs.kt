@@ -29,6 +29,9 @@ object NativeCodecs {
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        maxFrameAverageLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     /** High-precision AVIF path. Accepts an RGBA_F16 bitmap and converts it to the requested AVIF depth. */
@@ -49,6 +52,9 @@ object NativeCodecs {
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        maxFrameAverageLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     external fun encodeJxl(
@@ -65,6 +71,8 @@ object NativeCodecs {
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     /** High-precision JPEG XL path. Bitmap must be RGBA_F16; CICP primaries/transfer describe RGB samples when ICC is absent. */
@@ -82,6 +90,8 @@ object NativeCodecs {
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     /** Reversible JPEG -> JPEG XL; the original JPEG can be reconstructed bit-for-bit. */
