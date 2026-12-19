@@ -88,13 +88,13 @@ object VideoProbe {
                 } else 30f
                 val formatHasTransferKey = format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)
                 val formatTransfer = if (formatHasTransferKey) {
-                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()?.takeIf { it > 0 }
                 } else null
                 val hasTransferKey = formatHasTransferKey || retrieverTransfer != null
                 val transfer = formatTransfer ?: retrieverTransfer
                 val formatHasStandardKey = format.containsKey(MediaFormat.KEY_COLOR_STANDARD)
                 val formatStandard = if (formatHasStandardKey) {
-                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()?.takeIf { it > 0 }
                 } else null
                 val hasStandardKey = formatHasStandardKey || retrieverStandard != null
                 val standard = formatStandard ?: retrieverStandard
