@@ -6,6 +6,8 @@ on:
       - "app/src/main/cpp/**"
       - "scripts/build_native.sh"
       - "scripts/test_f16_conversion.cpp"
+      - "scripts/test_mdcv_metadata.cpp"
+      - "app/src/main/cpp/mdcv_metadata.h"
       - "app/build.gradle.kts"
       - ".github/workflows/native-validation.yml"
   workflow_dispatch:
@@ -29,6 +31,12 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp \
             scripts/test_f16_conversion.cpp -o /tmp/test_f16_conversion
           /tmp/test_f16_conversion
+
+      - name: Test mastering-display metadata parser
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp \
+            scripts/test_mdcv_metadata.cpp -o /tmp/test_mdcv_metadata
+          /tmp/test_mdcv_metadata
 
       - uses: actions/setup-java@v4
         with:
