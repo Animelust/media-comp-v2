@@ -94,7 +94,7 @@ internal object IsoBmffSeekableMetadataReader {
         var icc: ByteArray? = null
         var hdr = HdrSignalling()
         var gainMap = false
-        for (index in associations[primary].orEmpty()) {
+        for (index in primary?.let { associations[it] }.orEmpty()) {
             if (index !in 1..properties.size) continue
             val (kind, data) = properties[index - 1]
             if (kind == "colr" && data.size >= 4) {
