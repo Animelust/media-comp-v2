@@ -42,6 +42,25 @@ interface MediaJobDao {
     @Query("UPDATE media_jobs SET progress = :progress WHERE id = :id AND status = 'RUNNING'")
     suspend fun updateProgress(id: Long, progress: Float)
 
+    @Query("UPDATE media_jobs SET status = 'RUNNING', progress = 0, note = NULL, updatedAt = :now WHERE id = :id AND status = 'QUEUED'")
+    suspend fun claimQueued(id: Long, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE media_jobs SET status = 'DONE', progress = 1, outputBytes = :outputBytes, outputUri = :outputUri, outputMime = :outputMime, note = :note, updatedAt = :now WHERE id = :id AND status = 'RUNNING'")
+    suspend fun markDone(
+        id: Long,
+        outputBytes: Long,
+        outputUri: String,
+        outputMime: String,
+        note: String,
+        now: Long = System.currentTimeMillis(),
+    ): Int
+
+    @Query("UPDATE media_jobs SET status = 'FAILED', note = :message, updatedAt = :now WHERE id = :id AND status = 'RUNNING'")
+    suspend fun markFailed(id: Long, message: String, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE media_jobs SET status = 'CANCELLED', note = :message, updatedAt = :now WHERE id = :id AND status = 'RUNNING'")
+    suspend fun markCancelled(id: Long, message: String = 'Cancelled', now: Long = System.currentTimeMillis()): Int
+
     @Upsert
     suspend fun upsert(job: StoredMediaJob)
 
