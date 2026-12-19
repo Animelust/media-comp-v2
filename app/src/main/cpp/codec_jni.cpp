@@ -74,6 +74,11 @@ struct LockedBitmap {
             error = "Bitmap must be RGBA_8888";
             return;
         }
+        if (info.width == 0 || info.height == 0 ||
+            static_cast<uint64_t>(info.stride) < static_cast<uint64_t>(info.width) * 4u) {
+            error = "RGBA_8888 bitmap dimensions or row stride are invalid";
+            return;
+        }
         if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
             error = "AndroidBitmap_lockPixels failed";
             return;
@@ -240,7 +245,15 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     const uint32_t channels = hasAlpha ? 4 : 3;
 
     // libjxl wants tightly packed rows, and 3 channels when there is no alpha.
-    std::vector<uint8_t> packed(static_cast<size_t>(w) * h * channels);
+    const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (pixelCount > std::numeric_limits<size_t>::max() / channels)
+        return Err(env, "RGBA_8888 bitmap is too large to encode safely");
+    std::vector<uint8_t> packed;
+    try {
+        packed.resize(pixelCount * channels);
+    } catch (const std::bad_alloc&) {
+        return Err(env, "Not enough memory for the JPEG XL working buffer");
+    }
     const uint8_t* src = static_cast<const uint8_t*>(bm.pixels);
     for (uint32_t y = 0; y < h; ++y) {
         const uint8_t* row = src + static_cast<size_t>(y) * bm.info.stride;
