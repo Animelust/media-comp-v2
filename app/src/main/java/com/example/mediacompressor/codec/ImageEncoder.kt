@@ -116,7 +116,10 @@ class ImageEncoder(private val context: Context) {
                         outputPrimaries == 9 -> 9 // BT.2020 non-constant luminance
                         else -> 1 // BT.709 matrix for sRGB / Display P3 output
                     }
-                    val fullRange = metadata.hdr.fullRange ?: true
+                    // Android has already decoded the source into full-range RGB samples.
+                    // The AVIF lossless identity-matrix path must encode those samples full-range,
+                    // irrespective of the original container's YUV range flag.
+                    val fullRange = if (p.lossless) true else (metadata.hdr.fullRange ?: true)
 
                     require(hasExplicitProfile || hasSupportedCicp) {
                         "The source colour space has no extractable RGB ICC profile and no compatible CICP description. AVIF conversion stopped to avoid writing incorrect colour metadata."
