@@ -6,11 +6,13 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 
 /**
- * Does no work itself. While it runs, the app is a foreground process, so Android doesn't kill
- * an hour-long video transcode the moment the user switches apps. The ViewModel starts and stops it.
+ * Holds foreground priority while the ViewModel runs a user-requested media conversion.
+ * The ViewModel still owns the work, so process death can interrupt a batch; durable work scheduling
+ * is a separate architectural improvement. Android may also time-limit media-processing services.
  */
 class ProcessingService : Service() {
 
@@ -25,13 +27,25 @@ class ProcessingService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .build()
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        val serviceType = if (Build.VERSION.SDK_INT >= 35) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        startForeground(NOTIFICATION_ID, notification, serviceType)
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    /** Android 15+ callback for the platform's foreground-service time budget. */
+    override fun onTimeout(startId: Int, foregroundServiceType: Int) {
+        onProcessingTimeout?.invoke()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
 
-    private companion object {
+    override fun onBind(intent: Intent?): IBinder? = null
+    companion object {
+        @Volatile var onProcessingTimeout: (() -> Unit)? = null
         const val CHANNEL_ID = "compression"
         const val NOTIFICATION_ID = 1
     }

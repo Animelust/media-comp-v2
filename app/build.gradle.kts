@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.kapt")
 }
 
 kotlin {
@@ -22,7 +23,6 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // The native codecs are built for 64-bit ARM only (see scripts/build_native.sh).
         ndk { abiFilters += listOf("arm64-v8a") }
 
         externalNativeBuild {
@@ -40,12 +40,7 @@ android {
         }
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
-
+    buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -69,14 +64,17 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.core:core-ktx:1.16.0")
 
-    // HEIC (HEVC still image) encoding via the platform's HEVC encoder.
-    implementation("androidx.heifwriter:heifwriter:1.2.0")
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.room:room-ktx:2.7.2")
+    kapt("androidx.room:room-compiler:2.7.2")
+    implementation("androidx.work:work-runtime-ktx:2.10.2")
 
-    // Video transcoding (H.265 and hardware AV1) via MediaCodec.
+    testImplementation("junit:junit:4.13.2")
+
+    implementation("androidx.heifwriter:heifwriter:1.2.0")
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-common:$media3")
     implementation("androidx.media3:media3-transformer:$media3")
     implementation("androidx.media3:media3-effect:$media3")
-
     ffmpegKit?.let { implementation(it) }
 }

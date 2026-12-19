@@ -25,12 +25,17 @@ object MediaSaver {
         val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: error("Could not create output file in Downloads")
         try {
-            cr.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
+            val output = checkNotNull(cr.openOutputStream(uri, "w")) {
+                "Could not open output file in Downloads"
+            }
+            output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
-            cr.update(uri, values, null, null)
+            check(cr.update(uri, values, null, null) > 0) {
+                "Could not finalize output file in Downloads"
+            }
         } catch (t: Throwable) {
-            cr.delete(uri, null, null)
+            runCatching { cr.delete(uri, null, null) }
             throw t
         }
         return uri
@@ -43,9 +48,11 @@ object MediaSaver {
         query(context, uri, OpenableColumns.SIZE)?.toLongOrNull() ?: 0L
 
     private fun query(context: Context, uri: Uri, column: String): String? =
-        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
-        }
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+            }
+        }.getOrNull()
 }
 
 object CodecSupport {

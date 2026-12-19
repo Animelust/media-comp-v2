@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +34,9 @@ fun MainScreen(vm: MainViewModel) {
     val queued = state.jobs.count { it.status == JobStatus.QUEUED }
     val completed = state.jobs.count { it.status == JobStatus.DONE }
     val active = state.jobs.count { it.status == JobStatus.RUNNING }
+    // Codec discovery is static for the lifetime of this screen; avoid rescanning on queue updates.
+    val deviceLabel = remember { DeviceCapabilities.deviceLabel() }
+    val encoderReport = remember { DeviceCapabilities.videoReport() }
 
     Scaffold(topBar = {
         TopAppBar(title = {
@@ -83,8 +87,8 @@ fun MainScreen(vm: MainViewModel) {
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Device profile", fontWeight = FontWeight.Bold)
-                        Text(DeviceCapabilities.deviceLabel(), style = MaterialTheme.typography.bodySmall)
-                        DeviceCapabilities.videoReport().forEach { line ->
+                        Text(deviceLabel, style = MaterialTheme.typography.bodySmall)
+                        encoderReport.forEach { line ->
                             Text(line, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

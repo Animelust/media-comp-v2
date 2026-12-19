@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/cpp/prebuilt
-          key: native-${{ hashFiles('scripts/build_native.sh') }}
+          key: native-${{ runner.os }}-ndk-r28c-api29-${{ hashFiles('scripts/build_native.sh') }}
 
       - name: Build libaom, libavif, libjxl
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -47,6 +47,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
+
+      - name: Run local unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace
 
       - name: Assemble debug APK
         env:

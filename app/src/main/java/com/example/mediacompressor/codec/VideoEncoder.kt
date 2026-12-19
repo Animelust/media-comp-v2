@@ -78,6 +78,23 @@ object VideoProbe {
     }
 }
 
+/** Pure bitrate policy so its bounds can be covered by local unit tests. */
+internal object VideoBitratePolicy {
+    fun targetBitrate(info: VideoInfo, quality: Quality): Int {
+        require(info.width > 0 && info.height > 0) { "Video dimensions could not be read." }
+        val fps = info.fps.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 30.0
+        val pixelsPerSecond = info.width.toDouble() * info.height.toDouble() * fps
+        val requested = (pixelsPerSecond * Presets.videoBitsPerPixel(quality))
+            .coerceIn(1.0, Int.MAX_VALUE.toDouble()).toLong()
+        // Never raise a known low source bitrate: that increases file size without restoring detail.
+        val bounded = if (info.bitrate > 0L) {
+            min(max(requested, 128_000L), info.bitrate)
+        } else {
+            max(requested, 1_000_000L)
+        }
+        return bounded.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+}
 /** Chooses an engine per codec and runs the transcode. */
 class VideoEncoder(private val context: Context) {
 
@@ -100,6 +117,7 @@ class VideoEncoder(private val context: Context) {
     ) {
         unavailableReason(codec)?.let { error(it) }
         val info = VideoProbe.probe(context, src)
+        require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
 
         if (codec == VideoCodec.AV1 && !CodecSupport.hasEncoder(VideoCodec.AV1.mime)) {
             Av1SoftwareEngine.encode(context, src, quality, out, info.durationMs, onProgress)
@@ -108,17 +126,8 @@ class VideoEncoder(private val context: Context) {
         transcodeWithMediaCodec(src, codec.mime, targetBitrate(info, quality), out, onProgress)
     }
 
-    /** bits/pixel/frame target, never above the source's own bitrate (don't inflate files). */
-    private fun targetBitrate(info: VideoInfo, quality: Quality): Int {
-        val pixelsPerSecond = info.width.toDouble() * info.height * info.fps
-        val requested = (pixelsPerSecond * Presets.videoBitsPerPixel(quality)).toLong()
-        // Never raise a known low source bitrate: doing so increases size without restoring detail.
-        val minimum = 128_000L
-        val bounded = if (info.bitrate > 0) min(max(requested, minimum), info.bitrate)
-            else max(requested, 1_000_000L)
-        return bounded.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    }
-
+    private fun targetBitrate(info: VideoInfo, quality: Quality): Int =
+        VideoBitratePolicy.targetBitrate(info, quality)
     private suspend fun transcodeWithMediaCodec(
         src: Uri,
         mime: String,
@@ -139,13 +148,15 @@ class VideoEncoder(private val context: Context) {
                 .setEnableFallback(false) // fail loudly rather than silently switching codec
                 .build()
 
-            lateinit var poller: kotlinx.coroutines.Job
+            var poller: Job? = null
+            var finished = false
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(mime) // audio is left alone and passed through when possible
                 .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        poller.cancel()
+                        finished = true
+                        poller?.cancel()
                         if (cont.isActive) cont.resume(Unit)
                     }
 
@@ -154,25 +165,29 @@ class VideoEncoder(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException,
                     ) {
-                        poller.cancel()
+                        finished = true
+                        poller?.cancel()
                         if (cont.isActive) cont.resumeWithException(exportException)
                     }
                 })
                 .build()
 
-            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
-
             val holder = ProgressHolder()
-            poller = launch { // `this` is the withContext scope; safe because we're on the main thread here
-                while (isActive) {
-                    if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(holder.progress / 100f)
+            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
+            // The listener and this setup run on the main thread. Do not create a polling job
+            // if a very short export has already completed synchronously.
+            if (!finished) {
+                poller = launch {
+                    while (isActive && !finished) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            onProgress(holder.progress / 100f)
+                        }
+                        delay(500)
                     }
-                    delay(500)
                 }
             }
             cont.invokeOnCancellation {
-                poller.cancel()
+                poller?.cancel()
                 mainHandler.post { transformer.cancel() }
             }
         }

@@ -60,11 +60,40 @@ the `com.arthenica.ffmpegkit` API. Upstream FFmpegKit was retired; community for
 list. Only `src/main/ffmpeg/java/.../Av1SoftwareEngine.kt` touches it, so it is easy to adapt or replace.
 Software AV1 on a phone is very slow.
 
+## Engineering hardening in the current review branch
+
+- Selected media URI grants are persisted where Android permits it, so queued items do not depend on the picker screen remaining alive.
+- Foreground service type is selected by Android version: `mediaProcessing` on Android 15+ and the declared `dataSync` fallback on older supported versions. Android can still enforce foreground-service time budgets.
+- Native AVIF/JXL encoder and parallel-runner allocations are checked before use; failures return actionable errors instead of dereferencing null allocations.
+- Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
+- CI runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs.
+
+The queue now uses Room plus WorkManager foreground workers. Queue records and conversion settings survive Activity recreation and process death; stale RUNNING records are recovered and queued work is rescheduled on app startup. Jobs are chained serially to limit simultaneous high-memory encodes. This is a first durable implementation, not exactly-once processing: a process death around output publication can still cause a repeated encode, and source URI access depends on persistable provider grants.
+
 ## Validation still required
 
 - Run the GitHub Actions build on the current pull-request head and fix any compile/native-link errors it finds.
 - Install the generated debug APK on a Galaxy S25 Ultra and test AVIF, JPEG XL, HEIC, HEVC and AV1 independently.
 - Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata, cancellation and thermal throttling.
+
+## Safe rollback and versioning
+
+The unmodified source snapshot is preserved on `backup/original-main`. The v2 UI and reliability changes are a separate commit on `main`; no history rewrite is needed to back them out.
+
+To inspect the untouched baseline:
+
+```bash
+git switch backup/original-main
+```
+
+To revert the initial v2 change on `main` while preserving history:
+
+```bash
+git switch main
+git revert d07edd76f07c7758fc65973d2ec83ec3cb4dbb07
+```
+
+Continue development on feature branches and merge through pull requests. Avoid force-pushing `main`.
 
 ## Unverified (check these first)
 
@@ -86,3 +115,29 @@ Software AV1 on a phone is very slow.
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
 - **Licensing:** libaom, libavif, libjxl are BSD-style; HeifWriter and Media3 are Apache-2.0. No GPL code is bundled.
   HEVC and AVC are covered by patent pools; shipping an app that encodes HEVC commercially is your call to evaluate.
+
+
+## Durable queue architecture (WorkManager + Room)
+
+The queue is stored in Room (`media-queue.db`) rather than only in the Activity-scoped ViewModel. Each selected item records its source URI, format settings, status and output details. A WorkManager worker performs each encode as a foreground task, so Android can reschedule work after process death and the app can restore queue state after restart.
+
+- Jobs are persisted before they are scheduled.
+- Each job uses unique WorkManager work to avoid duplicate scheduling.
+- Startup changes stale `RUNNING` rows back to `QUEUED` and schedules queued work again.
+- User cancellation cancels active WorkManager requests and marks active queue rows cancelled.
+- Work is offline and does not require network access.
+
+This is a first durable-queue implementation, not a claim of exactly-once encoding. A process can die after a file is written but before the database commit; the job may be encoded again. Output naming and MediaStore cleanup should be reviewed for duplicate handling. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
+
+Room schema migrations must be added before changing the database entity in future releases. The queue currently uses one worker per item; concurrency is governed by WorkManager and should be explicitly bounded after measuring memory and thermal behavior on target devices.
+
+
+## Image memory safety and high-resolution roadmap
+
+The current AVIF/JXL pipeline is still full-frame: Android decodes one full-resolution ARGB_8888 bitmap, and the native codecs may allocate additional frame buffers. The app therefore uses conservative pre-decode admission control rather than claiming to support arbitrary 200 MP inputs. Unit tests cover large-source rejection, normal-source admission, low-free-heap rejection and invalid dimensions.
+
+True tiled encoding is not a safe drop-in change for the current JNI API: AVIF and JPEG XL encoders are currently fed a complete frame, and simply encoding independent tiles would create multiple images rather than one standards-compliant image. A real streaming/tiled implementation needs codec-specific frame/tile integration, metadata and color-profile handling, edge-tile tests, and image-quality validation. Keep the existing full-frame path as fallback until that implementation passes device benchmarks.
+
+### APK build policy
+
+The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
