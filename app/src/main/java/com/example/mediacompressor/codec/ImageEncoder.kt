@@ -39,7 +39,11 @@ class ImageEncoder(private val context: Context) {
         val metadata = cr.openInputStream(src)?.use { UniversalMetadataReader.read(it) }\n            ?: ContainerMetadata(SourceImageFormat.UNKNOWN, warnings = listOf("Could not open source metadata stream."))
 
         require(!metadata.hdr.hasGainMap) {
-            "This JPEG contains Ultra HDR gain-map metadata. The current pixel pipeline cannot preserve its HDR image, so conversion was stopped to avoid silently flattening it."
+            "This source contains HDR gain-map metadata. The current pixel pipeline cannot preserve the auxiliary image, so conversion was stopped to avoid silently flattening it."
+        }
+        val signalledHdr = metadata.hdr.cicpTransfer == 16 || metadata.hdr.cicpTransfer == 18
+        require(!signalledHdr || format == ImageFormat.JXL) {
+            "The source container signals PQ/HLG HDR. AVIF/HEIC HDR output is not implemented yet; choose JPEG XL or retain the original."
         }
         val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC, preserveSourceColor = format == ImageFormat.JXL)
         try {
@@ -63,7 +67,7 @@ class ImageEncoder(private val context: Context) {
                     val p = Presets.jxl(quality)
                     val sourceColorSpace = bitmap.colorSpace
                     val isHdr = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
-                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG) || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
                     val hasSupportedBuiltInProfile =
                         sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
