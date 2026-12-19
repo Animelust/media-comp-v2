@@ -114,19 +114,27 @@ object VideoProbe {
                     metadataReadable,
                 )
             }
-            val hasRetrieverMetadata = retrieverTransfer != null || retrieverStandard != null
             return VideoTrackInfo(
                 30f,
                 VideoHdrPolicy.isHdr(retrieverTransfer, false),
-                hasRetrieverMetadata,
+                VideoHdrPolicy.isColorMetadataReadable(
+                    retrieverTransfer != null,
+                    retrieverTransfer,
+                    retrieverStandard != null,
+                    retrieverStandard,
+                ),
             )
         } catch (_: Exception) {
             // If MediaExtractor fails, use the independent retriever colour tags where possible.
-            val hasRetrieverMetadata = retrieverTransfer != null || retrieverStandard != null
             return VideoTrackInfo(
                 30f,
                 VideoHdrPolicy.isHdr(retrieverTransfer, false),
-                hasRetrieverMetadata,
+                VideoHdrPolicy.isColorMetadataReadable(
+                    retrieverTransfer != null,
+                    retrieverTransfer,
+                    retrieverStandard != null,
+                    retrieverStandard,
+                ),
             )
         } finally {
             extractor.release()
