@@ -160,6 +160,10 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
     }
 
     avifEncoder* enc = avifEncoderCreate();
+    if (!enc) {
+        avifImageDestroy(image);
+        return Err(env, "avifEncoderCreate failed");
+    }
     enc->quality = quality;
     enc->qualityAlpha = lossless ? 100 : quality;
     enc->speed = speed;
@@ -214,8 +218,15 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     JxlEncoder* enc = JxlEncoderCreate(nullptr);
     if (!enc) return Err(env, "JxlEncoderCreate failed");
     auto runner = JxlResizableParallelRunnerMake(nullptr);
+    if (!runner) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlResizableParallelRunnerMake failed");
+    }
     JxlResizableParallelRunnerSetThreads(runner.get(), JxlResizableParallelRunnerSuggestThreads(w, h));
-    JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get());
+    if (JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get()) != JXL_ENC_SUCCESS) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlEncoderSetParallelRunner failed");
+    }
 
     auto fail = [&](const char* what) {
         std::string m = std::string("JPEG XL: ") + what;
@@ -250,7 +261,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
 
     JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
-    JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort);
+    if (!fs) return fail("FrameSettingsCreate failed");
+    if (JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort) != JXL_ENC_SUCCESS)
+        return fail("setting effort failed");
     if (lossless) {
         if (JxlEncoderSetFrameLossless(fs, JXL_TRUE) != JXL_ENC_SUCCESS) return fail("SetFrameLossless failed");
     } else {
@@ -291,8 +304,15 @@ Java_com_example_mediacompressor_codec_NativeCodecs_recompressJpegToJxl(
     JxlEncoder* enc = JxlEncoderCreate(nullptr);
     if (!enc) return Err(env, "JxlEncoderCreate failed");
     auto runner = JxlResizableParallelRunnerMake(nullptr);
+    if (!runner) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlResizableParallelRunnerMake failed");
+    }
     JxlResizableParallelRunnerSetThreads(runner.get(), 4);
-    JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get());
+    if (JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get()) != JXL_ENC_SUCCESS) {
+        JxlEncoderDestroy(enc);
+        return Err(env, "JxlEncoderSetParallelRunner failed");
+    }
 
     auto fail = [&](const char* what) {
         std::string m = std::string("JPEG XL transcode: ") + what;
@@ -304,7 +324,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_recompressJpegToJxl(
     if (JxlEncoderStoreJPEGMetadata(enc, JXL_TRUE) != JXL_ENC_SUCCESS) return fail("StoreJPEGMetadata failed");
 
     JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
-    JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort);
+    if (!fs) return fail("FrameSettingsCreate failed");
+    if (JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_EFFORT, effort) != JXL_ENC_SUCCESS)
+        return fail("setting effort failed");
     if (JxlEncoderAddJPEGFrame(fs, jpeg.data(), jpeg.size()) != JXL_ENC_SUCCESS)
         return fail("AddJPEGFrame failed (progressive/arithmetic or unusual JPEG?)");
     JxlEncoderCloseInput(enc);
