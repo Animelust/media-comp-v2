@@ -140,11 +140,13 @@ class VideoEncoder(private val context: Context) {
                 .build()
 
             var poller: Job? = null
+            var finished = false
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(mime) // audio is left alone and passed through when possible
                 .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        finished = true
                         poller?.cancel()
                         if (cont.isActive) cont.resume(Unit)
                     }
@@ -161,18 +163,19 @@ class VideoEncoder(private val context: Context) {
                 .build()
 
             val holder = ProgressHolder()
-            // Keep the poller lazy until start() returns. A very short clip can complete quickly;
-            // a completion callback must be able to cancel the poller before it ever starts.
-            poller = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                while (isActive) {
-                    if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(holder.progress / 100f)
+            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
+            // The listener and this setup run on the main thread. Do not create a polling job
+            // if a very short export has already completed synchronously.
+            if (!finished) {
+                poller = launch {
+                    while (isActive && !finished) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            onProgress(holder.progress / 100f)
+                        }
+                        delay(500)
                     }
-                    delay(500)
                 }
             }
-            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
-            poller?.start()
             cont.invokeOnCancellation {
                 poller?.cancel()
                 mainHandler.post { transformer.cancel() }
