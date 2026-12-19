@@ -7,7 +7,7 @@ import org.junit.Test
 class IsoBmffMetadataReaderTest {
     @Test fun readsPrimaryItemNclxAndIccAndDetectsGainMapAuxiliaryProperty() {
         val icc = byteArrayOf(1, 2, 3, 4)
-        val colrNclx = box("colr", "nclx".toByteArray() + byteArrayOf(9, 16, 9, 0x80.toByte()))
+        val colrNclx = box("colr", "nclx".toByteArray() + byteArrayOf(0, 9, 0, 16, 0, 9, 0x80.toByte()))
         val colrIcc = box("colr", "prof".toByteArray() + icc)
         val auxc = box("auxC", byteArrayOf(0, 0, 0, 0) + "urn:com:apple:photo:2020:aux:hdrgainmap\u0000".toByteArray())
         val ipco = box("ipco", colrNclx + colrIcc + auxc)
@@ -71,9 +71,9 @@ class IsoBmffMetadataReaderTest {
                 (contentType?.toByteArray()?.plus(byteArrayOf(0)) ?: byteArrayOf()))
         val iinf = box("iinf", byteArrayOf(0,0,0,0, 0,2) + infe(10, "Exif") + infe(11, "mime", "application/rdf+xml"))
         fun location(id: Int, offset: Long, length: Long): ByteArray =
-            byteArrayOf(0,1,0,0, 0x44,0x40, 0,1, (id ushr 8).toByte(),id.toByte(),
-                0,0, 0,0,0,0, 0,1) + u32(offset) + u32(length)
-        val iloc = box("iloc", byteArrayOf(0,1,0,0, 0x44,0x40, 0,2) +
+            byteArrayOf((id ushr 8).toByte(), id.toByte(), 0,0, 0,0,0,0, 0,1) +
+                u32(offset) + u32(length)
+        val iloc = box("iloc", byteArrayOf(0,0,0,0, 0x44,0x40, 0,2) +
             location(10, 100, 32) + location(11, 200, 48))
         val meta = box("meta", byteArrayOf(0,0,0,0) + iinf + iloc)
         val ftyp = box("ftyp", "heic".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
