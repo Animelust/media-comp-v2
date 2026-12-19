@@ -141,3 +141,31 @@ True tiled encoding is not a safe drop-in change for the current JNI API: AVIF a
 ### APK build policy
 
 The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
+
+
+## Image quality, metadata and HDR preservation
+
+The quality/metadata work is being introduced conservatively:
+
+- AVIF and JPEG XL native entry points accept the original JPEG EXIF TIFF payload, complete assembled ICC profile, and standard XMP packet. JPEG XL also retains the existing reversible JPEG-to-JXL path, which stores the JPEG reconstruction data.
+- EXIF orientation is reset only because Android's decoder applies the orientation to the pixel buffer. Other EXIF fields are retained.
+- JPEG ICC APP2 chunks are reassembled in sequence order. The metadata reader parses only header segments and does not buffer the compressed image stream.
+- Encoder thread count is capped to leave CPU capacity for Android and is reduced when Android reports moderate, severe, or critical thermal status. It does not attempt to force the phone beyond its thermal limits.
+- The encoder still uses CPU-based libaom/libjxl for AVIF/JXL. GPU acceleration is not claimed; the platform HEIC path is delegated to Android's hardware/software codec implementation.
+
+**HDR is not yet encoded end-to-end.** The current bitmap/JNI path is 8-bit RGBA and cannot preserve HDR pixel precision, PQ/HLG transfer functions, or Ultra HDR gain maps. Known PQ/HLG colour spaces and standard XMP gain-map markers are rejected rather than silently converted to SDR. This is a safety guard, not full HDR support. Extended XMP, gain-map variants without the standard markers, HEIF/AVIF source metadata, and non-JPEG EXIF/ICC extraction are not yet covered.
+
+The next HDR milestone must replace the 8-bit bitmap bridge with a high-bit-depth frame path, carry source CICP and ICC data into the codec, preserve mastering-display/content-light metadata and gain maps where the destination format supports them, and verify decoded HDR output on real devices. Until that work and round-trip tests exist, do not treat this branch as HDR-preserving.
+
+The Archive preset is mathematically lossless only for the codecs/paths that explicitly implement lossless encoding. It does not guarantee a smaller file than the source, and the HEIC platform encoder remains lossy even at its highest quality setting.
+
+
+### High-precision JPEG XL path (experimental)
+
+The JPEG XL path now has a separate JNI entry point for Android `RGBA_F16` bitmaps. It passes IEEE-754 binary16 channel samples to libjxl as `JXL_TYPE_FLOAT16`, advertises 16-bit samples with 5 exponent bits, and carries the EXIF/XMP/ICC payloads through the JXL container. This avoids the previous unconditional conversion of every decoded source to 8-bit ARGB.
+
+For sources that Android exposes as BT.2020 PQ/HLG, the app requests the source colour space from ImageDecoder and requires an F16 bitmap plus an extractable ICC profile. If either condition is missing, conversion stops rather than silently treating the pixels as SDR. This is a guarded first HDR-capable route, not a complete guarantee for every HDR container: ImageDecoder may not expose container mastering-display/content-light metadata or gain maps, and the current JPEG metadata reader does not parse HEIF/AVIF CICP or auxiliary images. Standard JPEG Ultra HDR gain-map XMP remains rejected.
+
+For any JPEG XL source colour space, the encoder now requires either an extractable ICC profile or one of the explicitly supported built-in sRGB/Display P3 profiles. Unsupported wide-gamut or transfer-function spaces are rejected instead of being mislabeled as sRGB. The F16 bridge also rejects NaN/infinity samples before handing them to libjxl.
+
+The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding path is claimed. The F16 JPEG XL path needs native compilation, sample round-trip tests, and real-device validation before it should be considered production-ready.

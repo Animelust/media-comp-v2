@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.os.Build
+import android.os.PowerManager
 import android.net.Uri
 import androidx.heifwriter.HeifWriter
 import java.io.File
@@ -33,11 +35,13 @@ class ImageEncoder(private val context: Context) {
             return
         }
 
-        val exif = if (isJpeg) {
-            cr.openInputStream(src)?.use { ExifUtil.extractFromJpeg(it) }?.let(ExifUtil::withOrientationReset)
-        } else null
+        // Preserve supported JPEG APP metadata before decoding.
+        val metadata = if (isJpeg) cr.openInputStream(src)?.use { ImageMetadata.fromJpeg(it) } ?: ImageMetadata() else ImageMetadata()
 
-        val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC)
+        require(!metadata.hasHdrGainMap) {
+            "This JPEG contains Ultra HDR gain-map metadata. The current pixel pipeline cannot preserve its HDR image, so conversion was stopped to avoid silently flattening it."
+        }
+        val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC, preserveSourceColor = format == ImageFormat.JXL)
         try {
             val hasAlpha = bitmap.hasAlpha()
             val p3 = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
@@ -49,24 +53,58 @@ class ImageEncoder(private val context: Context) {
                         hasAlpha,
                         /* CICP primaries */ if (p3) 12 else 1,
                         /* CICP transfer: sRGB curve */ 13,
-                        exif,
-                        Runtime.getRuntime().availableProcessors(),
+                        metadata.exifTiff,
+                        metadata.iccProfile,
+                        metadata.xmp,
+                        encoderThreads(),
                     )?.let { error(it) }
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
-                    NativeCodecs.encodeJxl(
-                        bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3, exif,
-                    )?.let { error(it) }
+                    val sourceColorSpace = bitmap.colorSpace
+                    val isHdr = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val hasExplicitProfile = metadata.iccProfile != null
+                    val hasSupportedBuiltInProfile =
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
+                            sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
+                    require(!isHdr || bitmap.config == Bitmap.Config.RGBA_F16) {
+                        "Android did not return a 16-bit float bitmap for this HDR source. Conversion stopped to avoid reducing precision."
+                    }
+                    require(hasExplicitProfile || hasSupportedBuiltInProfile) {
+                        "The source colour space has no extractable ICC profile and is not a supported built-in sRGB/Display P3 space. Conversion stopped to avoid writing incorrect colour metadata."
+                    }
+                    if (bitmap.config == Bitmap.Config.RGBA_F16) {
+                        require(!isHdr || hasExplicitProfile) {
+                            "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
+                        }
+                        NativeCodecs.encodeJxlF16(
+                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    } else {
+                        NativeCodecs.encodeJxl(
+                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    }
                 }
-                ImageFormat.HEIC -> encodeHeic(bitmap, out, Presets.heic(quality), exif)
+                ImageFormat.HEIC -> encodeHeic(bitmap, out, Presets.heic(quality), metadata.exifTiff)
             }
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun decode(src: Uri, forceSrgb: Boolean): Bitmap {
+    private fun encoderThreads(): Int {
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            power.currentThermalStatus
+        } else 0
+        return EncoderThreadPolicy.recommended(Runtime.getRuntime().availableProcessors(), thermal)
+    }
+
+    private fun decode(src: Uri, forceSrgb: Boolean, preserveSourceColor: Boolean = false): Bitmap {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, src)) { decoder, info, _ ->
@@ -81,10 +119,23 @@ class ImageEncoder(private val context: Context) {
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
+            val hdrPq = ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+            val hdrHlg = ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+            val sourceIsHdr = cs == hdrPq || cs == hdrHlg
+            require(!sourceIsHdr || Build.VERSION.SDK_INT >= 28) {
+                "This Android version cannot reliably request an HDR-preserving ImageDecoder output. Conversion stopped."
+            }
+            require(forceSrgb || preserveSourceColor || !sourceIsHdr) {
+                "This image uses an HDR transfer function (PQ/HLG). Select JPEG XL for the high-precision path; AVIF HDR encoding is not available yet."
+            }
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
-            if (!keepNative) decoder.setTargetColorSpace(srgb) // only sRGB / Display P3 are tagged correctly in the output
+            if (preserveSourceColor && cs != null && Build.VERSION.SDK_INT >= 28) {
+                decoder.setTargetColorSpace(cs)
+            } else if (!keepNative) {
+                decoder.setTargetColorSpace(srgb)
+            }
         }
-        if (decoded.config == Bitmap.Config.ARGB_8888) return decoded
+        if (decoded.config == Bitmap.Config.ARGB_8888 || decoded.config == Bitmap.Config.RGBA_F16) return decoded
         return decoded.copy(Bitmap.Config.ARGB_8888, false).also { decoded.recycle() }
     }
 
