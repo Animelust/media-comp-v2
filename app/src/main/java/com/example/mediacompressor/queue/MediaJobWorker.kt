@@ -144,6 +144,7 @@ class MediaJobWorker(
             progressScope.cancel()
             encodedOutput?.delete()
         }
+    }
 
     private suspend fun fail(id: Long, message: String): Result {
         // Per-item failure must not fail the serial WorkManager chain and cancel later items.
