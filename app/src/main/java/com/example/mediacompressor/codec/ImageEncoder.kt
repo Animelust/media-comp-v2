@@ -56,6 +56,7 @@ class ImageEncoder(private val context: Context) {
             preserveSourceColor = preserveSourceColor,
             requireSourceColor = requireSourceColor,
             allowHdr = format == ImageFormat.JXL || format == ImageFormat.AVIF,
+            highPrecisionSource = signalledHdr,
         )
         try {
             require(format != ImageFormat.AVIF ||
@@ -278,20 +279,11 @@ class ImageEncoder(private val context: Context) {
         preserveSourceColor: Boolean = false,
         requireSourceColor: Boolean = false,
         allowHdr: Boolean = false,
+        highPrecisionSource: Boolean = false,
     ): Bitmap {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, src)) { decoder, info, _ ->
-            // Check before ImageDecoder allocates the full-resolution bitmap. The native AVIF/JXL
-            // paths also allocate full-frame working buffers, so use a conservative working-set budget.
-            val budget = ImageMemoryBudget.current(info.size.width, info.size.height)
-            require(budget.allowed) {
-                "Image is ${info.size.width}×${info.size.height} (${budget.sourcePixels / 1_000_000} MP). " +
-                    "Estimated encoder working set is ${budget.estimatedWorkingBytes / (1024 * 1024)} MiB; " +
-                    "the current safe limit on this device is about ${budget.maxPixels / 1_000_000} MP. " +
-                    "Try a smaller source for now. The original was not changed."
-            }
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             val cs = info.colorSpace
             // These named transfer spaces were added in API 34. Keep their enum
             // references behind the SDK check because the app still supports API 29+.
@@ -299,6 +291,22 @@ class ImageEncoder(private val context: Context) {
                 cs == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
                     cs == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                 )
+            val needsHighPrecisionBudget = highPrecisionSource || sourceIsHdr ||
+                (preserveSourceColor && cs != null && cs != srgb)
+            // Check before ImageDecoder allocates the full-resolution bitmap. F16/wide-gamut
+            // paths need a larger reserve for the source and full-frame codec working buffers.
+            val budget = ImageMemoryBudget.current(
+                info.size.width,
+                info.size.height,
+                highPrecision = needsHighPrecisionBudget,
+            )
+            require(budget.allowed) {
+                "Image is ${info.size.width}×${info.size.height} (${budget.sourcePixels / 1_000_000} MP). " +
+                    "Estimated encoder working set is ${budget.estimatedWorkingBytes / (1024 * 1024)} MiB; " +
+                    "the current safe limit on this device is about ${budget.maxPixels / 1_000_000} MP. " +
+                    "Try a smaller source for now. The original was not changed."
+            }
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // we need CPU-readable pixels
             require(!sourceIsHdr || Build.VERSION.SDK_INT >= 28) {
                 "This Android version cannot reliably request an HDR-preserving ImageDecoder output. Conversion stopped."
             }
