@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test binary16 to UNORM16 conversion
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp \
+            scripts/test_f16_conversion.cpp -o /tmp/test_f16_conversion
+          /tmp/test_f16_conversion
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
