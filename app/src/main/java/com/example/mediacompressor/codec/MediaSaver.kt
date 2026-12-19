@@ -48,9 +48,11 @@ object MediaSaver {
         query(context, uri, OpenableColumns.SIZE)?.toLongOrNull() ?: 0L
 
     private fun query(context: Context, uri: Uri, column: String): String? =
-        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
-        }
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+            }
+        }.getOrNull()
 }
 
 object CodecSupport {
