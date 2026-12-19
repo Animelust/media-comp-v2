@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.os.Build
+import android.os.PowerManager
 import android.net.Uri
 import androidx.heifwriter.HeifWriter
 import java.io.File
@@ -33,9 +35,8 @@ class ImageEncoder(private val context: Context) {
             return
         }
 
-        val exif = if (isJpeg) {
-            cr.openInputStream(src)?.use { ExifUtil.extractFromJpeg(it) }?.let(ExifUtil::withOrientationReset)
-        } else null
+        // Preserve supported JPEG APP metadata before decoding.
+        val metadata = if (isJpeg) cr.openInputStream(src)?.use { ImageMetadata.fromJpeg(it) } ?: ImageMetadata() else ImageMetadata()
 
         val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC)
         try {
@@ -49,21 +50,32 @@ class ImageEncoder(private val context: Context) {
                         hasAlpha,
                         /* CICP primaries */ if (p3) 12 else 1,
                         /* CICP transfer: sRGB curve */ 13,
-                        exif,
-                        Runtime.getRuntime().availableProcessors(),
+                        metadata.exifTiff,
+                        metadata.iccProfile,
+                        metadata.xmp,
+                        encoderThreads(),
                     )?.let { error(it) }
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
                     NativeCodecs.encodeJxl(
-                        bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3, exif,
+                        bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                        metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
                     )?.let { error(it) }
                 }
-                ImageFormat.HEIC -> encodeHeic(bitmap, out, Presets.heic(quality), exif)
+                ImageFormat.HEIC -> encodeHeic(bitmap, out, Presets.heic(quality), metadata.exifTiff)
             }
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun encoderThreads(): Int {
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            power.currentThermalStatus
+        } else 0
+        return EncoderThreadPolicy.recommended(Runtime.getRuntime().availableProcessors(), thermal)
     }
 
     private fun decode(src: Uri, forceSrgb: Boolean): Bitmap {
