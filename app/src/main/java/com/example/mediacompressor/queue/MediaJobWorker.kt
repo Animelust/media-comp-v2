@@ -21,6 +21,9 @@ import com.example.mediacompressor.codec.VideoCodec
 import com.example.mediacompressor.codec.VideoEncoder
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MediaJobWorker(
@@ -71,6 +74,7 @@ class MediaJobWorker(
             if (job.isVideo) {
                 VideoEncoder(applicationContext).encode(source, videoCodec, quality, output) { value ->
                     setProgressAsync(Data.Builder().putFloat(KEY_PROGRESS, value.coerceIn(0f, 1f)).build())
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { dao.updateProgress(id, value.coerceIn(0f, 1f)) }
                 }
             } else {
                 withContext(Dispatchers.Default) {
