@@ -182,6 +182,89 @@ std::vector<uint8_t> ToVector(JNIEnv* env, jbyteArray arr) {
     return v;
 }
 
+uint32_t ReadBigEndianU32(const std::vector<uint8_t>& bytes, size_t offset) {
+    return (static_cast<uint32_t>(bytes[offset]) << 24) |
+           (static_cast<uint32_t>(bytes[offset + 1]) << 16) |
+           (static_cast<uint32_t>(bytes[offset + 2]) << 8) |
+           static_cast<uint32_t>(bytes[offset + 3]);
+}
+
+bool ValidateMdcv(
+        const std::vector<uint8_t>& mdcv, float* maxMasteringNits, float* minMasteringNits) {
+    if (mdcv.empty()) {
+        if (maxMasteringNits) *maxMasteringNits = 0.0f;
+        if (minMasteringNits) *minMasteringNits = 0.0f;
+        return true;
+    }
+    if (mdcv.size() != 24) return false;
+
+    // Eight chromaticity coordinates are unsigned 16-bit values scaled by 50000.
+    for (size_t i = 0; i < 16; i += 2) {
+        const uint16_t coordinate = static_cast<uint16_t>(
+            (static_cast<uint16_t>(mdcv[i]) << 8) | mdcv[i + 1]);
+        if (coordinate > 50000u) return false;
+    }
+    const uint32_t maxLum = ReadBigEndianU32(mdcv, 16);
+    const uint32_t minLum = ReadBigEndianU32(mdcv, 20);
+    if (maxLum == 0 || minLum > maxLum) return false;
+    if (maxMasteringNits) *maxMasteringNits = static_cast<float>(maxLum) / 10000.0f;
+    if (minMasteringNits) *minMasteringNits = static_cast<float>(minLum) / 10000.0f;
+    return true;
+}
+
+bool SetAvifHdrStaticMetadata(
+        JNIEnv* env,
+        avifImage* image,
+        jint maxCll,
+        jint maxPall,
+        jbyteArray jMdcv,
+        std::string* error) {
+    if (maxCll < 0 || maxCll > 65535 || maxPall < 0 || maxPall > 65535) {
+        *error = "CLLI values are outside the unsigned 16-bit range.";
+        return false;
+    }
+    image->clli.maxCLL = static_cast<uint16_t>(maxCll);
+    image->clli.maxPALL = static_cast<uint16_t>(maxPall);
+
+    const std::vector<uint8_t> mdcv = ToVector(env, jMdcv);
+    if (!mdcv.empty()) {
+        float maxNits = 0.0f, minNits = 0.0f;
+        if (!ValidateMdcv(mdcv, &maxNits, &minNits)) {
+            *error = "Mastering-display metadata is malformed or outside the standard coordinate/luminance ranges.";
+            return false;
+        }
+        static const uint8_t boxType[4] = {'m', 'd', 'c', 'v'};
+        const avifResult result = avifImageAddOpaqueProperty(image, boxType, mdcv.data(), mdcv.size());
+        if (result != AVIF_RESULT_OK) {
+            *error = std::string("Could not attach mdcv property: ") + avifResultToString(result);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SetJxlHdrStaticMetadata(
+        JxlBasicInfo* info,
+        jint maxCll,
+        jbyteArray jMdcv,
+        JNIEnv* env,
+        std::string* error) {
+    if (maxCll < 0 || maxCll > 65535) {
+        *error = "CLLI max content light level is outside the unsigned 16-bit range.";
+        return false;
+    }
+    const std::vector<uint8_t> mdcv = ToVector(env, jMdcv);
+    float maxNits = 0.0f, minNits = 0.0f;
+    if (!ValidateMdcv(mdcv, &maxNits, &minNits)) {
+        *error = "Mastering-display metadata is malformed or outside the standard coordinate/luminance ranges.";
+        return false;
+    }
+    if (maxCll > 0) info->intensity_target = static_cast<float>(maxCll);
+    else if (maxNits > 0.0f) info->intensity_target = maxNits;
+    if (!mdcv.empty()) info->min_nits = minNits;
+    return true;
+}
+
 // Drains a libjxl encoder into a byte vector.
 bool DrainJxl(JxlEncoder* enc, std::vector<uint8_t>* out) {
     out->assign(1 << 20, 0);
@@ -213,7 +296,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
         jboolean hasAlpha, jint colorPrimaries, jint transfer, jint matrixCoefficients,
-        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads,
+        jint maxCll, jint maxPall, jbyteArray jMdcv) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
@@ -399,7 +483,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
         jboolean displayP3, jint cicpPrimaries, jint cicpTransfer,
-        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads,
+        jint maxCll, jbyteArray jMdcv) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
