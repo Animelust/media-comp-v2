@@ -22,6 +22,7 @@
 #include <jxl/resizable_parallel_runner_cxx.h>
 
 #include "pixel_conversion.h"
+#include "mdcv_metadata.h"
 
 #define TAG "codecjni"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
@@ -182,13 +183,6 @@ std::vector<uint8_t> ToVector(JNIEnv* env, jbyteArray arr) {
     return v;
 }
 
-uint32_t ReadBigEndianU32(const std::vector<uint8_t>& bytes, size_t offset) {
-    return (static_cast<uint32_t>(bytes[offset]) << 24) |
-           (static_cast<uint32_t>(bytes[offset + 1]) << 16) |
-           (static_cast<uint32_t>(bytes[offset + 2]) << 8) |
-           static_cast<uint32_t>(bytes[offset + 3]);
-}
-
 bool ValidateMdcv(
         const std::vector<uint8_t>& mdcv, float* maxMasteringNits, float* minMasteringNits) {
     if (mdcv.empty()) {
@@ -196,19 +190,10 @@ bool ValidateMdcv(
         if (minMasteringNits) *minMasteringNits = 0.0f;
         return true;
     }
-    if (mdcv.size() != 24) return false;
-
-    // Eight chromaticity coordinates are unsigned 16-bit values scaled by 50000.
-    for (size_t i = 0; i < 16; i += 2) {
-        const uint16_t coordinate = static_cast<uint16_t>(
-            (static_cast<uint16_t>(mdcv[i]) << 8) | mdcv[i + 1]);
-        if (coordinate > 50000u) return false;
-    }
-    const uint32_t maxLum = ReadBigEndianU32(mdcv, 16);
-    const uint32_t minLum = ReadBigEndianU32(mdcv, 20);
-    if (maxLum == 0 || minLum > maxLum) return false;
-    if (maxMasteringNits) *maxMasteringNits = static_cast<float>(maxLum) / 10000.0f;
-    if (minMasteringNits) *minMasteringNits = static_cast<float>(minLum) / 10000.0f;
+    mediacompressor::MasteringDisplayLuminance luminance;
+    if (!mediacompressor::ParseMdcv(mdcv.data(), mdcv.size(), &luminance)) return false;
+    if (maxMasteringNits) *maxMasteringNits = luminance.max_nits;
+    if (minMasteringNits) *minMasteringNits = luminance.min_nits;
     return true;
 }
 
