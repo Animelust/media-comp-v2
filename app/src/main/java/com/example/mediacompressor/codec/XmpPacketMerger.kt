@@ -13,6 +13,7 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
+import org.xml.sax.SAXParseException
 import org.xml.sax.helpers.DefaultHandler
 
 /**
@@ -42,6 +43,9 @@ internal object XmpPacketMerger {
                     standardRdf.appendChild(standard.importNode(child, true))
                 }
             }
+            // Extended RDF may declare prefixes on its RDF root. The children are moved
+            // below the standard RDF root, so carry those namespace declarations across.
+            copyNamespaceDeclarations(extendedRdf, standardRdf)
             removeExtendedXmpGuid(standardRdf)
             serializeSecurely(standard)
         }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_MERGED_PACKET_BYTES }
@@ -56,12 +60,12 @@ internal object XmpPacketMerger {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             setFeature("http://xml.org/sax/features/external-general-entities", false)
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "")
+            setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "")
         }
         val builder = factory.newDocumentBuilder().apply {
             setErrorHandler(object : DefaultHandler() {
-                override fun fatalError(exception: SAXException) {
+                override fun fatalError(exception: SAXParseException) {
                     throw exception
                 }
             })
@@ -74,6 +78,18 @@ internal object XmpPacketMerger {
         val nodes = document.getElementsByTagNameNS(RDF_NAMESPACE, "RDF")
         if (nodes.length != 1) return null
         return nodes.item(0) as? Element
+    }
+
+    private fun copyNamespaceDeclarations(source: Element, destination: Element) {
+        val attributes = source.attributes
+        for (index in 0 until attributes.length) {
+            val attribute = attributes.item(index)
+            if (attribute.nodeName == "xmlns" || attribute.nodeName.startsWith("xmlns:")) {
+                if (!destination.hasAttribute(attribute.nodeName)) {
+                    destination.setAttribute(attribute.nodeName, attribute.nodeValue)
+                }
+            }
+        }
     }
 
     private fun removeExtendedXmpGuid(rdf: Element) {
@@ -99,8 +115,8 @@ internal object XmpPacketMerger {
     private fun serializeSecurely(document: Document): ByteArray {
         val factory = TransformerFactory.newInstance().apply {
             setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "")
+            setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "")
+            setAttribute("http://javax.xml.XMLConstants/property/accessExternalStylesheet", "")
         }
         val transformer = factory.newTransformer().apply {
             setOutputProperty(OutputKeys.ENCODING, "UTF-8")
