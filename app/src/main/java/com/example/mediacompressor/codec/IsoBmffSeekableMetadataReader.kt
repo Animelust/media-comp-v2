@@ -100,12 +100,27 @@ internal object IsoBmffSeekableMetadataReader {
             if (kind == "colr" && data.size >= 4) {
                 when (String(data, 0, 4, Charsets.US_ASCII)) {
                     "prof", "rICC" -> if (data.size > 4) icc = data.copyOfRange(4, data.size)
-                    "nclx" -> if (data.size >= 11) hdr = HdrSignalling(
+                    "nclx" -> if (data.size >= 11) hdr = hdr.copy(
                         cicpPrimaries = be16(data, 4),
                         cicpTransfer = be16(data, 6),
                         cicpMatrix = be16(data, 8),
                         fullRange = (data[10].toInt() and 0x80) != 0,
                     )
+                }
+            }
+        }
+
+        for (index in primary?.let { associations[it] }.orEmpty()) {
+            val property = properties.getOrNull(index - 1) ?: continue
+            when (property.first) {
+                "clli" -> if (property.second.size >= 4) {
+                    hdr = hdr.copy(
+                        maxContentLightLevel = be16(property.second, 0),
+                        maxFrameAverageLightLevel = be16(property.second, 2),
+                    )
+                }
+                "mdcv" -> if (property.second.size == 24) {
+                    hdr = hdr.copy(masteringDisplayMetadata = property.second.copyOf())
                 }
             }
         }
