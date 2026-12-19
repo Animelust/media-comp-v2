@@ -139,13 +139,13 @@ class VideoEncoder(private val context: Context) {
                 .setEnableFallback(false) // fail loudly rather than silently switching codec
                 .build()
 
-            lateinit var poller: kotlinx.coroutines.Job
+            var poller: Job? = null
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(mime) // audio is left alone and passed through when possible
                 .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        poller.cancel()
+                        poller?.cancel()
                         if (cont.isActive) cont.resume(Unit)
                     }
 
@@ -160,10 +160,10 @@ class VideoEncoder(private val context: Context) {
                 })
                 .build()
 
-            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
-
             val holder = ProgressHolder()
-            poller = launch { // `this` is the withContext scope; safe because we're on the main thread here
+            // Keep the poller lazy until start() returns. A very short clip can complete quickly;
+            // a completion callback must be able to cancel the poller before it ever starts.
+            poller = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 while (isActive) {
                     if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
                         onProgress(holder.progress / 100f)
@@ -171,8 +171,10 @@ class VideoEncoder(private val context: Context) {
                     delay(500)
                 }
             }
+            transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(src)).build(), out.absolutePath)
+            poller?.start()
             cont.invokeOnCancellation {
-                poller.cancel()
+                poller?.cancel()
                 mainHandler.post { transformer.cancel() }
             }
         }
