@@ -49,4 +49,13 @@ class VideoBitratePolicyTest {
             Quality.NEAR_LOSSLESS,
         )
     }
+    @Test
+    fun hdrVideoSignalsAreRecognizedAndSdrIsAllowed() {
+        assertTrue(VideoHdrPolicy.isHdr(6, false)) // SMPTE ST 2084 / PQ
+        assertTrue(VideoHdrPolicy.isHdr(7, false)) // HLG
+        assertTrue(VideoHdrPolicy.isHdr(null, true)) // Static HDR metadata alone
+        assertTrue(!VideoHdrPolicy.isHdr(3, false)) // SDR video transfer
+        assertTrue(!VideoHdrPolicy.isHdr(null, false))
+    }
+
 }
