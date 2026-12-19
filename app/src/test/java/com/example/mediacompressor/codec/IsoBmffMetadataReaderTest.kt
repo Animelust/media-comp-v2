@@ -24,8 +24,7 @@ class IsoBmffMetadataReaderTest {
         assertEquals(16, result.hdr.cicpTransfer)
         assertEquals(9, result.hdr.cicpMatrix)
         assertEquals(true, result.hdr.fullRange)
-        // ICC is the second colr property but currently only primary-associated properties are used.
-        // The test associates the nclx property; gain-map presence is detected from auxiliary properties.
+        assertArrayEquals(icc, result.iccProfile)
         assertTrue(result.hdr.hasGainMap)
     }
 
