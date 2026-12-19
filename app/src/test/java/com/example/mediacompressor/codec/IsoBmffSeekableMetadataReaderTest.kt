@@ -88,6 +88,32 @@ class IsoBmffSeekableMetadataReaderTest {
             Files.deleteIfExists(file)
         }
     }
+    @Test fun readsPrimaryItemClliAndMasteringDisplayMetadata() {
+        fun u16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
+        fun u32(v: Long) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+        fun box(type: String, data: ByteArray) = u32((data.size + 8).toLong()) + type.toByteArray() + data
+        val pitm = box("pitm", byteArrayOf(0,0,0,0) + u16(1))
+        val nclx = box("colr", "nclx".toByteArray() + byteArrayOf(0,9,0,16,0,9,0x80.toByte()))
+        val clli = box("clli", byteArrayOf(0x03,0xE8.toByte(),0x01,0xF4.toByte()))
+        val mdcv = box("mdcv", ByteArray(24) { (it + 1).toByte() })
+        val ipco = box("ipco", nclx + clli + mdcv)
+        val ipma = box("ipma", byteArrayOf(0,0,0,0, 0,0,0,1, 0,1, 3,1,2,3))
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma)
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val file = Files.createTempFile("avif-hdr-static", ".avif")
+        try {
+            Files.write(file, ftyp + meta)
+            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+                val result = UniversalMetadataReader.readSeekable(SeekableImageSource(channel))
+                assertEquals(1000, result.hdr.maxContentLightLevel)
+                assertEquals(500, result.hdr.maxFrameAverageLightLevel)
+                assertArrayEquals(ByteArray(24) { (it + 1).toByte() }, result.hdr.masteringDisplayMetadata)
+            }
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
     @Test fun detectsIso21496TmapItemWithoutAuxiliaryAuxCProperty() {
         fun u16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
         fun u32(v: Long) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
