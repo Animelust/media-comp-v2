@@ -118,10 +118,10 @@ Continue development on feature branches and merge through pull requests. Avoid 
 The queue is stored in Room (`media-queue.db`) rather than only in the Activity-scoped ViewModel. Each selected item records its source URI, format settings, status and output details. A WorkManager worker performs each encode as a foreground task, so Android can reschedule work after process death and the app can restore queue state after restart.
 
 - Jobs are persisted before they are scheduled.
-- WorkManager uses one serial chain for the queue. A worker atomically claims a row only when its status is `QUEUED`; stale or duplicate requests become no-ops.
+- WorkManager uses one serial chain for the queue. A worker atomically claims a `QUEUED` row or reclaims a `RUNNING` row when WorkManager resumes an interrupted attempt; terminal rows and deleted rows are no-ops.
 - Progress updates, completion, failure and cancellation are conditional on the row still being `RUNNING`, so late writes cannot overwrite a terminal state.
 - A failed item is recorded as `FAILED` without failing the WorkManager chain; later queued items can continue.
-- Startup changes stale `RUNNING` rows back to `QUEUED` and schedules queued work again.
+- Startup checks each `RUNNING` row against its WorkManager request and resets it only when no unfinished request exists, avoiding interference with a worker that is still running after Activity recreation.
 - Cancel-all cancels active WorkManager requests and marks active rows cancelled. Removing one item deletes its Room row without cancelling the shared serial chain; if the item was already encoding, the worker discards its output when it sees that the row has been removed. The current synchronous image codecs cannot be interrupted mid-call, so CPU work may continue until that encode returns.
 - Work is offline and does not require network access.
 
