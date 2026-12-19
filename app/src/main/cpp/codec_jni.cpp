@@ -66,10 +66,25 @@ bool SetJxlColorEncodingFromCicp(
     color->color_space = JXL_COLOR_SPACE_RGB;
     color->white_point = JXL_WHITE_POINT_D65;
     switch (primaries) {
-        case 1: color->primaries = JXL_PRIMARIES_SRGB; break;
-        case 9: color->primaries = JXL_PRIMARIES_2100; break;
-        case 12: color->primaries = JXL_PRIMARIES_P3; break;
-        default: return false;
+        case 1:
+            color->primaries = JXL_PRIMARIES_SRGB;
+            break;
+        case 9:
+            color->primaries = JXL_PRIMARIES_2100;
+            break;
+        case 12:
+            // CICP 12 is P3-D65 / Display P3 (SMPTE EG 432-1), not
+            // cinema DCI-P3 (SMPTE RP 431-2), which is libjxl's P3 enum.
+            color->primaries = JXL_PRIMARIES_CUSTOM;
+            color->primaries_red_xy[0] = 0.680;
+            color->primaries_red_xy[1] = 0.320;
+            color->primaries_green_xy[0] = 0.265;
+            color->primaries_green_xy[1] = 0.690;
+            color->primaries_blue_xy[0] = 0.150;
+            color->primaries_blue_xy[1] = 0.060;
+            break;
+        default:
+            return false;
     }
     switch (transfer) {
         case 1: color->transfer_function = JXL_TRANSFER_FUNCTION_709; break;
