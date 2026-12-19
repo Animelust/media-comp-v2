@@ -118,12 +118,14 @@ Continue development on feature branches and merge through pull requests. Avoid 
 The queue is stored in Room (`media-queue.db`) rather than only in the Activity-scoped ViewModel. Each selected item records its source URI, format settings, status and output details. A WorkManager worker performs each encode as a foreground task, so Android can reschedule work after process death and the app can restore queue state after restart.
 
 - Jobs are persisted before they are scheduled.
-- Each job uses unique WorkManager work to avoid duplicate scheduling.
+- WorkManager uses one serial chain for the queue. A worker atomically claims a row only when its status is `QUEUED`; stale or duplicate requests become no-ops.
+- Progress updates, completion, failure and cancellation are conditional on the row still being `RUNNING`, so late writes cannot overwrite a terminal state.
+- A failed item is recorded as `FAILED` without failing the WorkManager chain; later queued items can continue.
 - Startup changes stale `RUNNING` rows back to `QUEUED` and schedules queued work again.
-- User cancellation cancels active WorkManager requests and marks active queue rows cancelled.
+- Cancel-all cancels active WorkManager requests and marks active rows cancelled. Removing one item deletes its Room row without cancelling the shared serial chain; if the item was already encoding, the worker discards its output when it sees that the row has been removed. The current synchronous image codecs cannot be interrupted mid-call, so CPU work may continue until that encode returns.
 - Work is offline and does not require network access.
 
-This is a first durable-queue implementation, not a claim of exactly-once encoding. A process can die after a file is written but before the database commit; the job may be encoded again. Output naming and MediaStore cleanup should be reviewed for duplicate handling. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
+This is a durable queue with duplicate-claim protection, not exactly-once encoding. A process can die after a file is written to MediaStore but before the database commit; the job may be encoded again and an orphan/duplicate output is possible. Output naming and orphan cleanup still need end-to-end process-death tests. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
 
 Room schema migrations must be added before changing the database entity in future releases. The queue currently uses one worker per item; concurrency is governed by WorkManager and should be explicitly bounded after measuring memory and thermal behavior on target devices.
 
