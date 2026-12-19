@@ -323,15 +323,15 @@ internal object IsoBmffMetadataReader {
             val size32 = u32()
             val type = String(bytes.copyOfRange(p, p + 4), Charsets.US_ASCII)
             p += 4
-            val header = if (size32 == 1L) 16 else 8
+            val header = if (size32 == 1L) 16L else 8L
             val size = if (size32 == 1L) {
                 require(remaining >= 8)
                 var v = 0L
                 repeat(8) { v = (v shl 8) or u8().toLong() }
                 v
             } else size32
-            val payloadLength = if (size32 == 0L) remaining else size - header
-            require(payloadLength >= 0 && payloadLength <= remaining && payloadLength <= MAX_META_BOX_BYTES)
+            val payloadLength: Long = if (size32 == 0L) remaining.toLong() else size - header
+            require(payloadLength >= 0L && payloadLength <= remaining.toLong() && payloadLength <= MAX_META_BOX_BYTES.toLong())
             val result = bytes.copyOfRange(p, p + payloadLength.toInt())
             p += payloadLength.toInt()
             return ChildBox(type, result)
