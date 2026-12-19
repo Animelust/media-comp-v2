@@ -59,4 +59,13 @@ class VideoBitratePolicyTest {
         assertTrue(!VideoHdrPolicy.isHdr(null, false))
     }
 
+    @Test
+    fun ambiguousOrMalformedVideoColourSignallingIsNotTreatedAsSdr() {
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(true, null, false, null))
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(false, null, true, null))
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(false, null, true, 6)) // BT.2020 without transfer.
+        assertTrue(VideoHdrPolicy.isColorMetadataReadable(true, 3, true, 1)) // SDR BT.709.
+        assertTrue(VideoHdrPolicy.isColorMetadataReadable(false, null, false, null)) // No optional keys.
+    }
+
 }
