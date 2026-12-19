@@ -34,6 +34,30 @@ class UniversalMetadataReaderTest {
         assertTrue(result.hdr.hasGainMap)
     }
 
+    @Test fun rejectsMalformedPngXmpInternationalTextFields() {
+        val keyword = "XML:com.adobe.xmp\\u0000".toByteArray()
+        val xmp = "<x:xmpmeta/>".toByteArray()
+        val missingLanguageTerminator = keyword + byteArrayOf(0, 0) + "en-US".toByteArray() + xmp
+        val invalidCompressionFlag = keyword + byteArrayOf(2, 0, 0, 0, 0) + xmp
+
+        fun readPacket(packet: ByteArray): ContainerMetadata {
+            val png = ByteArrayOutputStream().apply {
+                write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+                pngChunk("iTXt", packet)
+                pngChunk("IEND", byteArrayOf())
+            }.toByteArray()
+            return UniversalMetadataReader.read(png.inputStream())
+        }
+
+        val missingTerminatorResult = readPacket(missingLanguageTerminator)
+        assertNull(missingTerminatorResult.xmp)
+        assertTrue(missingTerminatorResult.warnings.any { it.contains("iTXt language") })
+
+        val invalidFlagResult = readPacket(invalidCompressionFlag)
+        assertNull(invalidFlagResult.xmp)
+        assertTrue(invalidFlagResult.warnings.any { it.contains("compression settings") })
+    }
+
     @Test fun readsWebpExifIccAndXmp() {
         val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
         val icc = byteArrayOf(1, 2, 3)
