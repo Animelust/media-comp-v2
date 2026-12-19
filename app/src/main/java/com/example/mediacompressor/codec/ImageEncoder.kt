@@ -78,9 +78,6 @@ class ImageEncoder(private val context: Context) {
                     val sourceIsHlg = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                     val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
-                    val hasSupportedBuiltInProfile =
-                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
-                            sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
                     val inferredPrimaries = when {
                         sourceIsPq || sourceIsHlg -> 9
                         p3 -> 12
@@ -163,9 +160,6 @@ class ImageEncoder(private val context: Context) {
                     val sourceIsHlg = Build.VERSION.SDK_INT >= 34 && sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                     val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
-                    val hasSupportedBuiltInProfile =
-                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
-                            sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
 
                     // Prefer container CICP. If it is absent, infer only from Android's named,
                     // built-in source spaces; never invent a profile for an unknown custom space.
