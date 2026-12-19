@@ -68,15 +68,21 @@ internal object IsoBmffMetadataReader {
         val propertyBoxes = mutableListOf<Pair<String, ByteArray>>()
         val associations = mutableMapOf<Long, MutableList<Int>>()
         val primaryAuxiliaryItems = linkedSetOf<Long>()
+        val itemReferencePayloads = mutableListOf<ByteArray>()
         while (meta.remaining >= 8) {
             val box = meta.nextBox() ?: break
             when (box.type) {
                 "pitm" -> primaryId = parsePrimaryItem(box.payload)
                 "ipco" -> parsePropertyContainer(box.payload, propertyBoxes, warnings)
                 "ipma" -> parseAssociations(box.payload, associations, warnings)
-                "iref" -> parseItemReferences(box.payload, primaryId, primaryAuxiliaryItems, warnings)
+                "iref" -> itemReferencePayloads += box.payload
                 // iloc/infe are intentionally deferred until bounded item-extent resolution exists.
             }
+        }
+
+        // Resolve after scanning all children; pitm and iref ordering is not significant.
+        for (referencePayload in itemReferencePayloads) {
+            parseItemReferences(referencePayload, primaryId, primaryAuxiliaryItems, warnings)
         }
 
         var icc: ByteArray? = null
