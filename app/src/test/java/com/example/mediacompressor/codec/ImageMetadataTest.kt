@@ -1,6 +1,7 @@
 package com.example.mediacompressor.codec
 
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,8 +32,8 @@ class ImageMetadataTest {
 
     @Test
     fun assemblesOutOfOrderExtendedXmpChunksReferencedByStandardPacket() {
-        val guid = "0123456789ABCDEF0123456789ABCDEF"
         val extended = "<x:xmpmeta>hdrgm:Version=1.0</x:xmpmeta>".toByteArray()
+        val guid = md5Guid(extended)
         val split = extended.size / 2
         val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
         val jpeg = ByteArrayOutputStream().apply {
@@ -51,13 +52,30 @@ class ImageMetadataTest {
 
     @Test
     fun fallsBackToStandardXmpWhenExtendedPacketIsIncomplete() {
-        val guid = "0123456789ABCDEF0123456789ABCDEF"
-        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
         val extended = "<x:xmpmeta>incomplete extended packet</x:xmpmeta>".toByteArray()
+        val guid = md5Guid(extended)
+        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
             segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
             segment(0xE1, extendedSegment(guid, extended.size + 20, 0, extended))
+            write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
+        }.toByteArray()
+
+        assertArrayEquals(standard, ImageMetadata.fromJpeg(jpeg.inputStream()).xmp)
+    }
+
+    @Test
+    fun rejectsCompleteExtendedXmpWithIncorrectGuidHash() {
+        val expected = "<x:xmpmeta>expected packet</x:xmpmeta>".toByteArray()
+        val actual = "<x:xmpmeta>forged--packet</x:xmpmeta>".toByteArray()
+        assertEquals(expected.size, actual.size)
+        val guid = md5Guid(expected)
+        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val jpeg = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+            segment(0xE1, "http://ns.adobe.com/xap/1.0/\\u0000".toByteArray() + standard)
+            segment(0xE1, extendedSegment(guid, actual.size, 0, actual))
             write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
         }.toByteArray()
 
@@ -81,6 +99,18 @@ class ImageMetadataTest {
         assertEquals(2, EncoderThreadPolicy.recommended(8, 3))
         assertEquals(1, EncoderThreadPolicy.recommended(8, 4))
         assertEquals(1, EncoderThreadPolicy.recommended(1, 0))
+    }
+
+    private fun md5Guid(data: ByteArray): String {
+        val digest = MessageDigest.getInstance("MD5").digest(data)
+        val digits = "0123456789ABCDEF"
+        return buildString(digest.size * 2) {
+            for (byte in digest) {
+                val value = byte.toInt() and 0xFF
+                append(digits[value ushr 4])
+                append(digits[value and 0x0F])
+            }
+        }
     }
 
     private fun extendedSegment(guid: String, totalLength: Int, offset: Int, bytes: ByteArray): ByteArray =
