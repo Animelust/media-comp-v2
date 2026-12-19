@@ -117,6 +117,7 @@ class VideoEncoder(private val context: Context) {
     ) {
         unavailableReason(codec)?.let { error(it) }
         val info = VideoProbe.probe(context, src)
+        require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
 
         if (codec == VideoCodec.AV1 && !CodecSupport.hasEncoder(VideoCodec.AV1.mime)) {
             Av1SoftwareEngine.encode(context, src, quality, out, info.durationMs, onProgress)
