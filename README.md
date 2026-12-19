@@ -115,3 +115,18 @@ Continue development on feature branches and merge through pull requests. Avoid 
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
 - **Licensing:** libaom, libavif, libjxl are BSD-style; HeifWriter and Media3 are Apache-2.0. No GPL code is bundled.
   HEVC and AVC are covered by patent pools; shipping an app that encodes HEVC commercially is your call to evaluate.
+
+
+## Durable queue architecture (WorkManager + Room)
+
+The queue is stored in Room (`media-queue.db`) rather than only in the Activity-scoped ViewModel. Each selected item records its source URI, format settings, status and output details. A WorkManager worker performs each encode as a foreground task, so Android can reschedule work after process death and the app can restore queue state after restart.
+
+- Jobs are persisted before they are scheduled.
+- Each job uses unique WorkManager work to avoid duplicate scheduling.
+- Startup changes stale `RUNNING` rows back to `QUEUED` and schedules queued work again.
+- User cancellation cancels active WorkManager requests and marks active queue rows cancelled.
+- Work is offline and does not require network access.
+
+This is a first durable-queue implementation, not a claim of exactly-once encoding. A process can die after a file is written but before the database commit; the job may be encoded again. Output naming and MediaStore cleanup should be reviewed for duplicate handling. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
+
+Room schema migrations must be added before changing the database entity in future releases. The queue currently uses one worker per item; concurrency is governed by WorkManager and should be explicitly bounded after measuring memory and thermal behavior on target devices.
