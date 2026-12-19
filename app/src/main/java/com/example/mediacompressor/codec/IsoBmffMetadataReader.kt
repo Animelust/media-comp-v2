@@ -95,7 +95,7 @@ internal object IsoBmffMetadataReader {
 
         var icc: ByteArray? = null
         var hdr = HdrSignalling()
-        var gainMap = false
+        var gainMap = itemInfos.values.any { it.itemType == "tmap" }
         val selected = primaryId?.let { associations[it] }.orEmpty()
         for (index in selected) {
             if (index <= 0 || index > propertyBoxes.size) continue
