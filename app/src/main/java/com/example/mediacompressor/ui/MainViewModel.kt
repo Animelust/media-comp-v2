@@ -140,6 +140,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun cancel() {
         viewModelScope.launch(Dispatchers.IO) {
             dao.observeAll().first().filter { it.status == "QUEUED" || it.status == "RUNNING" }.forEach { MediaQueueScheduler.cancel(app, it.id) }
+            dao.cancelActive()
         }
     }
 
