@@ -95,27 +95,39 @@ object UniversalMetadataReader {
 
     private fun readPng(input: InputStream): ContainerMetadata {
         val d = DataInputStream(input)
-        d.skipBytes(8)
+        val signature = ByteArray(8)
+        try { d.readFully(signature) } catch (_: Exception) {
+            return ContainerMetadata(SourceImageFormat.PNG, warnings = listOf("Truncated PNG signature."))
+        }
         var exif: ByteArray? = null
         var icc: ByteArray? = null
         var xmp: ByteArray? = null
         var hdr = HdrSignalling()
-        var total = 0L
+        var totalMetadata = 0L
         var chunks = 0
         val warnings = mutableListOf<String>()
         while (chunks++ < MAX_CHUNKS) {
             val length = try { d.readInt().toLong() and 0xFFFF_FFFFL } catch (_: Exception) { break }
             val type = ByteArray(4)
-            try { d.readFully(type) } catch (_: Exception) { break }
-            if (length > MAX_METADATA_BYTES || total + length > MAX_METADATA_BYTES) {
+            try { d.readFully(type) } catch (_: Exception) { warnings += "Truncated PNG chunk header."; break }
+            val name = String(type, Charsets.US_ASCII)
+            // Metadata chunks are expected before IDAT. Never allocate or buffer compressed image pixels.
+            if (name == "IDAT" || name == "IEND") break
+            val isMetadata = name == "eXIf" || name == "iCCP" || name == "iTXt" || name == "cICP"
+            if (!isMetadata) {
+                if (!skipFully(d, length)) { warnings += "Truncated PNG chunk payload."; break }
+                try { d.readInt() } catch (_: Exception) { warnings += "Missing PNG CRC."; break }
+                continue
+            }
+            if (length > MAX_METADATA_BYTES || totalMetadata + length > MAX_METADATA_BYTES) {
                 warnings += "PNG metadata scan stopped at the 32 MiB safety limit."
                 break
             }
-            total += length
+            totalMetadata += length
             val data = ByteArray(length.toInt())
-            try { d.readFully(data) } catch (_: Exception) { warnings += "Truncated PNG chunk."; break }
+            try { d.readFully(data) } catch (_: Exception) { warnings += "Truncated PNG metadata chunk."; break }
             try { d.readInt() } catch (_: Exception) { warnings += "Missing PNG CRC."; break }
-            when (String(type, Charsets.US_ASCII)) {
+            when (name) {
                 "eXIf" -> if (exif == null) exif = ExifUtil.withOrientationReset(data)
                 "iCCP" -> if (icc == null) {
                     val zero = data.indexOf(0)
@@ -123,7 +135,7 @@ object UniversalMetadataReader {
                         icc = inflate(data.copyOfRange(zero + 2, data.size), warnings)
                     } else warnings += "Malformed PNG iCCP chunk."
                 }
-                "iTXt" -> if (xmp == null && data.startsWith("XML:com.adobe.xmp\u0000".toByteArray())) {
+                "iTXt" -> if (xmp == null && data.startsWith("XML:com.adobe.xmp\\u0000".toByteArray())) {
                     xmp = parsePngInternationalText(data, warnings)
                 }
                 "cICP" -> if (data.size >= 4) hdr = HdrSignalling(
@@ -132,9 +144,9 @@ object UniversalMetadataReader {
                     cicpMatrix = data[2].toInt() and 255,
                     fullRange = (data[3].toInt() and 255) == 1
                 )
-                "IEND" -> break
             }
         }
+        if (chunks > MAX_CHUNKS) warnings += "PNG chunk count exceeded the safety limit."
         return ContainerMetadata(SourceImageFormat.PNG, exif, icc, xmp, hdr = hdr, warnings = warnings)
     }
 
@@ -164,6 +176,7 @@ object UniversalMetadataReader {
         var icc: ByteArray? = null
         var xmp: ByteArray? = null
         var chunks = 0
+        var totalMetadata = 0L
         val warnings = mutableListOf<String>()
         while (remaining >= 8 && chunks++ < MAX_CHUNKS) {
             val type = ByteArray(4)
@@ -176,6 +189,11 @@ object UniversalMetadataReader {
             if (size > MAX_METADATA_BYTES || size > remaining) { warnings += "Invalid or oversized WebP chunk."; break }
             val name = String(type, Charsets.US_ASCII)
             if (name == "EXIF" || name == "ICCP" || name == "XMP ") {
+                if (totalMetadata + size > MAX_METADATA_BYTES) {
+                    warnings += "WebP metadata scan stopped at the 32 MiB safety limit."
+                    break
+                }
+                totalMetadata += size
                 val bytes = ByteArray(size.toInt())
                 try { d.readFully(bytes) } catch (_: Exception) { warnings += "Truncated WebP metadata chunk."; break }
                 when (name) {
@@ -183,16 +201,32 @@ object UniversalMetadataReader {
                     "ICCP" -> if (icc == null) icc = bytes
                     "XMP " -> if (xmp == null) xmp = bytes
                 }
-            } else {
-                var skip = size
-                while (skip > 0) { val n = d.skipBytes(minOf(skip, 8192).toInt()); if (n <= 0) break; skip -= n }
+            } else if (!skipFully(d, size)) {
+                warnings += "Truncated WebP chunk payload."
+                break
             }
-            if ((size and 1L) != 0L) { d.read(); remaining-- }
             remaining -= size
+            if ((size and 1L) != 0L) {
+                if (d.read() < 0) { warnings += "Missing WebP chunk padding byte."; break }
+                remaining--
+            }
         }
         return ContainerMetadata(SourceImageFormat.WEBP, exif, icc, xmp,
             hdr = HdrSignalling(hasGainMap = xmp?.toString(Charsets.UTF_8)?.contains("hdrgm:", true) == true),
             warnings = warnings)
+    }
+
+    private fun skipFully(input: InputStream, length: Long): Boolean {
+        var remaining = length
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) remaining -= skipped
+            else {
+                if (input.read() < 0) return false
+                remaining--
+            }
+        }
+        return true
     }
 
     private fun inflate(bytes: ByteArray, warnings: MutableList<String>): ByteArray? = try {
