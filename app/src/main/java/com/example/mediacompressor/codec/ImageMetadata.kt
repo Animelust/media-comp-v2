@@ -21,6 +21,9 @@ data class ImageMetadata(
 
     companion object {
         /** Reads only JPEG header segments; the compressed pixel stream is never buffered. */
+        private const val MAX_HEADER_BYTES = 32L * 1024 * 1024
+        private const val MAX_SEGMENTS = 4096
+
         fun fromJpeg(input: InputStream): ImageMetadata {
             var exif: ByteArray? = null
             var xmp: ByteArray? = null
@@ -29,18 +32,31 @@ data class ImageMetadata(
             val stream = DataInputStream(BufferedInputStream(input))
             try {
                 if (stream.readUnsignedShort() != 0xFFD8) return ImageMetadata()
-                while (true) {
+                var headerBytes = 2L
+                var segments = 0
+                while (segments++ < MAX_SEGMENTS && headerBytes < MAX_HEADER_BYTES) {
                     var prefix = stream.read()
-                    while (prefix >= 0 && prefix != 0xFF) prefix = stream.read()
-                    if (prefix < 0) break
+                    if (prefix >= 0) headerBytes++
+                    while (prefix >= 0 && prefix != 0xFF && headerBytes < MAX_HEADER_BYTES) {
+                        prefix = stream.read()
+                        if (prefix >= 0) headerBytes++
+                    }
+                    if (prefix < 0 || headerBytes >= MAX_HEADER_BYTES) break
                     var marker = stream.read()
-                    while (marker == 0xFF) marker = stream.read()
+                    if (marker >= 0) headerBytes++
+                    while (marker == 0xFF && headerBytes < MAX_HEADER_BYTES) {
+                        marker = stream.read()
+                        if (marker >= 0) headerBytes++
+                    }
                     if (marker < 0 || marker == 0xDA || marker == 0xD9) break
                     if (marker == 0x01 || marker in 0xD0..0xD7) continue
+                    if (headerBytes + 2 > MAX_HEADER_BYTES) break
                     val length = stream.readUnsignedShort() - 2
-                    if (length < 0) break
+                    headerBytes += 2
+                    if (length < 0 || headerBytes + length > MAX_HEADER_BYTES) break
                     val payload = ByteArray(length)
                     stream.readFully(payload)
+                    headerBytes += length
 
                     if (marker == 0xE1 && payload.startsWith(EXIF_ID) && exif == null) {
                         exif = ExifUtil.withOrientationReset(payload.copyOfRange(EXIF_ID.size, payload.size))
