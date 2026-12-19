@@ -71,7 +71,7 @@ class MediaJobWorker(
         setForeground(getForegroundInfo())
         dao.upsert(job.copy(status = "RUNNING", progress = 0f, note = null))
         setProgress(Data.Builder().putFloat(KEY_PROGRESS, 0f).build())
-        try {
+        return try {
             if (job.isVideo) {
                 VideoEncoder(applicationContext).encode(source, videoCodec, quality, output) { value ->
                     setProgressAsync(Data.Builder().putFloat(KEY_PROGRESS, value.coerceIn(0f, 1f)).build())
