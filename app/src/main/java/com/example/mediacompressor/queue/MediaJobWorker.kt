@@ -102,7 +102,7 @@ class MediaJobWorker(
             ))
             Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            dao.upsert(job.copy(status = "CANCELLED", note = "Cancelled", updatedAt = System.currentTimeMillis()))
+            if (dao.get(id) != null) dao.upsert(job.copy(status = "CANCELLED", note = "Cancelled", updatedAt = System.currentTimeMillis()))
             throw cancelled
         } catch (error: Exception) {
             fail(job, error.message ?: error.javaClass.simpleName)
