@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,11 @@ private fun PreviewPanel(
         value = withContext(Dispatchers.IO) {
             runCatching { decodePreview(context, uri, isVideo) }.getOrNull()
         }
+    }
+    // Queue previews are decoded bitmaps; release them when a card is replaced or leaves composition.
+    DisposableEffect(bitmapState.value) {
+        val bitmap = bitmapState.value
+        onDispose { bitmap?.takeUnless { it.isRecycled }?.recycle() }
     }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
