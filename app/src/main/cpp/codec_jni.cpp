@@ -122,7 +122,7 @@ JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
-        jboolean hasAlpha, jint colorPrimaries, jint transfer, jbyteArray jExif, jint threads) {
+        jboolean hasAlpha, jint colorPrimaries, jint transfer, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
@@ -155,9 +155,11 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
     }
 
     std::vector<uint8_t> exif = ToVector(env, jExif);
-    if (!exif.empty()) {
-        avifImageSetMetadataExif(image, exif.data(), exif.size());
-    }
+    std::vector<uint8_t> icc = ToVector(env, jIcc);
+    std::vector<uint8_t> xmp = ToVector(env, jXmp);
+    if (!exif.empty()) avifImageSetMetadataExif(image, exif.data(), exif.size());
+    if (!icc.empty()) avifImageSetProfileICC(image, icc.data(), icc.size());
+    if (!xmp.empty()) avifImageSetMetadataXMP(image, xmp.data(), xmp.size());
 
     avifEncoder* enc = avifEncoderCreate();
     if (!enc) {
@@ -191,7 +193,7 @@ JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
-        jboolean displayP3, jbyteArray jExif) {
+        jboolean displayP3, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
@@ -222,7 +224,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         JxlEncoderDestroy(enc);
         return Err(env, "JxlResizableParallelRunnerMake failed");
     }
-    JxlResizableParallelRunnerSetThreads(runner.get(), JxlResizableParallelRunnerSuggestThreads(w, h));
+    const int suggestedThreads = JxlResizableParallelRunnerSuggestThreads(w, h);
+    JxlResizableParallelRunnerSetThreads(runner.get(), threads > 0 ? threads : suggestedThreads);
     if (JxlEncoderSetParallelRunner(enc, JxlResizableParallelRunner, runner.get()) != JXL_ENC_SUCCESS) {
         JxlEncoderDestroy(enc);
         return Err(env, "JxlEncoderSetParallelRunner failed");
@@ -235,7 +238,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     };
 
     std::vector<uint8_t> exif = ToVector(env, jExif);
-    if (!exif.empty() && JxlEncoderUseBoxes(enc) != JXL_ENC_SUCCESS) return fail("UseBoxes failed");
+    std::vector<uint8_t> icc = ToVector(env, jIcc);
+    std::vector<uint8_t> xmp = ToVector(env, jXmp);
+    if ((!exif.empty() || !xmp.empty()) && JxlEncoderUseBoxes(enc) != JXL_ENC_SUCCESS) return fail("UseBoxes failed");
 
     JxlBasicInfo info;
     JxlEncoderInitBasicInfo(&info);
@@ -258,7 +263,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         color.primaries = JXL_PRIMARIES_P3;
         color.white_point = JXL_WHITE_POINT_D65;
     }
-    if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
+    if (!icc.empty()) {
+        if (JxlEncoderSetICCProfile(enc, icc.data(), icc.size()) != JXL_ENC_SUCCESS) return fail("SetICCProfile failed");
+    } else if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
 
     JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
     if (!fs) return fail("FrameSettingsCreate failed");
@@ -275,12 +282,14 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         return fail("AddImageFrame failed");
 
     if (!exif.empty()) {
-        // JPEG XL "Exif" box = 4-byte TIFF header offset followed by the Exif payload.
+        // JPEG XL Exif box starts with the 4-byte offset to the TIFF header.
         std::vector<uint8_t> box(4 + exif.size(), 0);
         memcpy(box.data() + 4, exif.data(), exif.size());
         if (JxlEncoderAddBox(enc, "Exif", box.data(), box.size(), JXL_TRUE) != JXL_ENC_SUCCESS)
             return fail("AddBox(Exif) failed");
     }
+    if (!xmp.empty() && JxlEncoderAddBox(enc, "xml ", xmp.data(), xmp.size(), JXL_TRUE) != JXL_ENC_SUCCESS)
+        return fail("AddBox(xml) failed");
     JxlEncoderCloseInput(enc);
 
     std::vector<uint8_t> out;
