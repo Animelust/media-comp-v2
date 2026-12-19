@@ -74,15 +74,25 @@ object VideoProbe {
                     runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
                         .getOrElse { runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(30f) }
                 } else 30f
-                val transfer = if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                val hasTransferKey = format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)
+                val transfer = if (hasTransferKey) {
                     runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
                 } else null
-                // Presence of static HDR metadata is itself a conservative HDR signal.
+                val hasStandardKey = format.containsKey(MediaFormat.KEY_COLOR_STANDARD)
+                val standard = if (hasStandardKey) {
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()
+                } else null
+                // Presence of static HDR metadata or a Dolby Vision MIME is an HDR signal even
+                // when the transfer key is missing or stripped by the extractor.
                 val hasStaticHdrInfo = format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)
+                val mime = format.getString(MediaFormat.KEY_MIME)
+                val metadataReadable = (!hasTransferKey || transfer != null) &&
+                    (!hasStandardKey || standard != null) &&
+                    !(standard == MediaFormat.COLOR_STANDARD_BT2020 && transfer == null)
                 return VideoTrackInfo(
                     fps.takeIf { it.isFinite() && it > 0f } ?: 30f,
-                    VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo),
-                    true,
+                    VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo, mime),
+                    metadataReadable,
                 )
             }
             return VideoTrackInfo(30f, false, false)
@@ -97,10 +107,11 @@ object VideoProbe {
 
 /** HDR video is blocked until the Media3 export path has verified preservation end-to-end. */
 internal object VideoHdrPolicy {
-    fun isHdr(transfer: Int?, hasStaticHdrInfo: Boolean): Boolean =
+    fun isHdr(transfer: Int?, hasStaticHdrInfo: Boolean, mime: String? = null): Boolean =
         hasStaticHdrInfo ||
             transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
-            transfer == MediaFormat.COLOR_TRANSFER_HLG
+            transfer == MediaFormat.COLOR_TRANSFER_HLG ||
+            mime?.contains("dolby-vision", ignoreCase = true) == true
 }
 
 /** Pure bitrate policy so its bounds can be covered by local unit tests. */
@@ -144,7 +155,7 @@ class VideoEncoder(private val context: Context) {
         val info = VideoProbe.probe(context, src)
         require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
         require(info.colorMetadataReadable) {
-            "The video colour metadata could not be inspected. Export was blocked rather than assuming the source is SDR."
+            "The video colour metadata is missing, malformed or ambiguous (for example BT.2020 without a transfer function). Export was blocked rather than assuming the source is SDR."
         }
         require(!info.hasHdrColor) {
             "HDR video (PQ/HLG or static HDR metadata) was detected. The current Media3 export path does not yet verify HDR colour, transfer-function and static-metadata preservation, so conversion was blocked to avoid silently flattening or mis-tagging the video."
