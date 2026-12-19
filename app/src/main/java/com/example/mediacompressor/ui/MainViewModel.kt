@@ -101,7 +101,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun removeJob(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            MediaQueueScheduler.cancel(app, id)
+            // Do not cancel an individual WorkRequest in the shared serial chain:
+            // WorkManager can cancel downstream dependents as well. Removing the Room
+            // row makes a queued worker a no-op; an active worker discards its output
+            // after the encode completes when it observes that the row no longer exists.
             dao.delete(id)
         }
     }
