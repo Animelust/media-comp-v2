@@ -22,15 +22,19 @@ internal object IccProfileUtil {
 
         val tagCount = readU32(profile, HEADER_SIZE)
         val tableBytes = tagCount * 12L
-        if (tagCount > (declaredSize - MIN_PROFILE_SIZE) / 12L) return false
+        if (tagCount == 0L || tagCount > (declaredSize - MIN_PROFILE_SIZE) / 12L) return false
         val tableEnd = MIN_PROFILE_SIZE.toLong() + tableBytes
         if (tableEnd > declaredSize) return false
 
+        val tagSignatures = HashSet<String>()
         for (index in 0 until tagCount.toInt()) {
             val entry = MIN_PROFILE_SIZE + index * 12
+            val signature = String(profile, entry, 4, Charsets.US_ASCII)
+            if (!tagSignatures.add(signature)) return false
             val offset = readU32(profile, entry + 4)
             val length = readU32(profile, entry + 8)
-            if (length < 8L || offset < tableEnd || offset > declaredSize || length > declaredSize - offset) {
+            if (length < 8L || offset < tableEnd || (offset and 3L) != 0L ||
+                offset > declaredSize || length > declaredSize - offset) {
                 return false
             }
         }
