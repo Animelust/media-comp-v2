@@ -45,22 +45,20 @@ object UniversalMetadataReader {
     private const val MAX_CHUNKS = 100_000
 
     fun read(input: InputStream): ContainerMetadata {
-        val prefix = input.markSupported().let {
-            if (it) {
-                input.mark(32)
-                val p = ByteArray(32)
-                val n = input.read(p)
-                input.reset()
-                if (n < 0) byteArrayOf() else p.copyOf(n)
-            } else {
-                // A pushback wrapper keeps the sniffed bytes in front of the original stream.
-                val p = ByteArray(32)
-                val n = input.read(p)
-                if (n < 0) byteArrayOf() else p.copyOf(n)
-            }
+        val markable = input.markSupported()
+        if (markable) input.mark(32)
+        val prefixBuffer = ByteArray(32)
+        var prefixLength = 0
+        while (prefixLength < prefixBuffer.size) {
+            val count = input.read(prefixBuffer, prefixLength, prefixBuffer.size - prefixLength)
+            if (count < 0) break
+            if (count == 0) continue
+            prefixLength += count
         }
+        val prefix = prefixBuffer.copyOf(prefixLength)
+        if (markable) input.reset()
         if (prefix.size >= 2 && prefix[0] == 0xFF.toByte() && prefix[1] == 0xD8.toByte()) {
-            return ImageMetadata.fromJpeg(if (input.markSupported()) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input))
+            return ImageMetadata.fromJpeg(if (markable) input else java.io.SequenceInputStream(ByteArrayInputStream(prefix), input))
                 .let { ContainerMetadata(SourceImageFormat.JPEG, it.exifTiff, it.iccProfile, it.xmp,
                     hdr = HdrSignalling(hasGainMap = it.hasHdrGainMap)) }
         }
