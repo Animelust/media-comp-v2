@@ -61,9 +61,12 @@ class ImageEncoder(private val context: Context) {
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
+                    val isHdr = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
+                        bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    require(!isHdr || bitmap.config == Bitmap.Config.RGBA_F16) {
+                        "Android did not return a 16-bit float bitmap for this HDR source. Conversion stopped to avoid reducing precision."
+                    }
                     if (bitmap.config == Bitmap.Config.RGBA_F16) {
-                        val isHdr = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
-                            bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
                         require(!isHdr || metadata.iccProfile != null) {
                             "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
                         }
@@ -110,7 +113,11 @@ class ImageEncoder(private val context: Context) {
             val cs = info.colorSpace
             val hdrPq = ColorSpace.get(ColorSpace.Named.BT2020_PQ)
             val hdrHlg = ColorSpace.get(ColorSpace.Named.BT2020_HLG)
-            require(forceSrgb || preserveSourceColor || (cs != hdrPq && cs != hdrHlg)) {
+            val sourceIsHdr = cs == hdrPq || cs == hdrHlg
+            require(!sourceIsHdr || Build.VERSION.SDK_INT >= 28) {
+                "This Android version cannot reliably request an HDR-preserving ImageDecoder output. Conversion stopped."
+            }
+            require(forceSrgb || preserveSourceColor || !sourceIsHdr) {
                 "This image uses an HDR transfer function (PQ/HLG). Select JPEG XL for the high-precision path; AVIF HDR encoding is not available yet."
             }
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
