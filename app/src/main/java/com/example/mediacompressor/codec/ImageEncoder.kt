@@ -6,10 +6,10 @@ import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.PowerManager
+import android.os.ParcelFileDescriptor
 import android.net.Uri
 import androidx.heifwriter.HeifWriter
 import java.io.File
-import java.io.FileInputStream
 
 /**
  * Photo conversion. Pixels are decoded at full resolution (never downscaled) and handed to:
@@ -244,10 +244,11 @@ class ImageEncoder(private val context: Context) {
         try {
             val descriptor = resolver.openFileDescriptor(src, "r")
             if (descriptor != null) {
-                descriptor.use { pfd ->
+                // AutoCloseInputStream is the single owner of the ParcelFileDescriptor. This
+                // avoids leaving a FileInputStream wrapper alive after pfd.use closes its FD.
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
                     try {
-                        val channel = FileInputStream(pfd.fileDescriptor).channel
-                        val source = SeekableImageSource(channel)
+                        val source = SeekableImageSource(stream.channel)
                         if (source.size >= 12) {
                             val prefix = source.readAt(0, minOf(32L, source.size).toInt())
                             if (String(prefix, 4, 4, Charsets.US_ASCII) == "ftyp") {
