@@ -9,8 +9,9 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 
 /**
- * Does no work itself. While it runs, the app is a foreground process, so Android doesn't kill
- * an hour-long video transcode the moment the user switches apps. The ViewModel starts and stops it.
+ * Holds foreground priority while the ViewModel runs a user-requested media conversion.
+ * The ViewModel still owns the work, so process death can interrupt a batch; durable work scheduling
+ * is a separate architectural improvement. Android may also time-limit media-processing services.
  */
 class ProcessingService : Service() {
 
@@ -25,7 +26,7 @@ class ProcessingService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .build()
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
         return START_NOT_STICKY
     }
 
