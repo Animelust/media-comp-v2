@@ -299,8 +299,8 @@ internal object IsoBmffSeekableMetadataReader {
             if (remaining < 8) return null
             val start=position; val s=u32(); val type=ascii4(); var header=8
             val size=if(s==1L) { header=16; u64(bytes, position).also { skip(8) } } else s
-            val length=if(s==0L) remaining else size-header
-            require(length>=0 && length<=remaining && length<=MAX_META_BYTES)
+            val length: Long = if(s==0L) remaining.toLong() else size-header.toLong()
+            require(length>=0 && length<=remaining.toLong() && length<=MAX_META_BYTES.toLong())
             val data=bytes.copyOfRange(position, position+length.toInt()); position+=length.toInt()
             return Box(type,data,header)
         }
