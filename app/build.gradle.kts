@@ -69,6 +69,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.core:core-ktx:1.16.0")
 
+    testImplementation("junit:junit:4.13.2")
+
     // HEIC (HEVC still image) encoding via the platform's HEVC encoder.
     implementation("androidx.heifwriter:heifwriter:1.2.0")
 
