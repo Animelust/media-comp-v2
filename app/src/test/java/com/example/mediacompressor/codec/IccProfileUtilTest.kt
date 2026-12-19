@@ -29,8 +29,12 @@ class IccProfileUtilTest {
     fun rejectsInvalidTagTableRanges() {
         val outOfRange = profile().also { writeU32(it, 136, it.size + 8) }
         val overlapping = profile().also { writeU32(it, 136, 132) }
+        val unaligned = profile().also { writeU32(it, 136, 145) }
+        val emptyTable = profile().also { writeU32(it, 128, 0) }
         assertFalse(IccProfileUtil.isPlausibleRgbProfile(outOfRange))
         assertFalse(IccProfileUtil.isPlausibleRgbProfile(overlapping))
+        assertFalse(IccProfileUtil.isPlausibleRgbProfile(unaligned))
+        assertFalse(IccProfileUtil.isPlausibleRgbProfile(emptyTable))
     }
 
     private fun profile(dataSpace: String = "RGB ", pcs: String = "XYZ "): ByteArray {
