@@ -62,7 +62,9 @@ class ImageMetadataTest {
             write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
         }.toByteArray()
 
-        assertArrayEquals(standard, ImageMetadata.fromJpeg(jpeg.inputStream()).xmp)
+        val metadata = ImageMetadata.fromJpeg(jpeg.inputStream())
+        assertArrayEquals(standard, metadata.xmp)
+        assertTrue(metadata.hasHdrGainMap)
     }
 
     @Test
@@ -79,7 +81,9 @@ class ImageMetadataTest {
             write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
         }.toByteArray()
 
-        assertArrayEquals(standard, ImageMetadata.fromJpeg(jpeg.inputStream()).xmp)
+        val metadata = ImageMetadata.fromJpeg(jpeg.inputStream())
+        assertArrayEquals(standard, metadata.xmp)
+        assertTrue(metadata.hasHdrGainMap)
     }
 
     @Test
