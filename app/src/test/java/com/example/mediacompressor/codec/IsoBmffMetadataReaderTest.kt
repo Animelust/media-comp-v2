@@ -62,6 +62,35 @@ class IsoBmffMetadataReaderTest {
         assertFalse(result.hdr.hasGainMap)
     }
 
+
+    @Test fun identifiesExifAndXmpItemsAndParsesTheirIlocExtents() {
+        fun u32(v: Long) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+        fun infe(id: Int, type: String, contentType: String? = null): ByteArray =
+            box("infe", byteArrayOf(2,0,0,0, (id ushr 8).toByte(), id.toByte(), 0,0) +
+                type.toByteArray() + byteArrayOf(0) +
+                (contentType?.toByteArray()?.plus(byteArrayOf(0)) ?: byteArrayOf()))
+        val iinf = box("iinf", byteArrayOf(0,0,0,0, 0,2) + infe(10, "Exif") + infe(11, "mime", "application/rdf+xml"))
+        fun location(id: Int, offset: Long, length: Long): ByteArray =
+            byteArrayOf(0,1,0,0, 0x44,0x40, 0,1, (id ushr 8).toByte(),id.toByte(),
+                0,0, 0,0,0,0, 0,1) + u32(offset) + u32(length)
+        val iloc = box("iloc", byteArrayOf(0,1,0,0, 0x44,0x40, 0,2) +
+            location(10, 100, 32) + location(11, 200, 48))
+        val meta = box("meta", byteArrayOf(0,0,0,0) + iinf + iloc)
+        val ftyp = box("ftyp", "heic".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
+        assertTrue(result.warnings.any { it.contains("item 10 identified (Exif) with 1 extent") })
+        assertTrue(result.warnings.any { it.contains("item 11 identified (mime) with 1 extent") })
+        assertFalse(result.warnings.any { it.contains("No HEIF/AVIF Exif or XMP") })
+    }
+
+    @Test fun rejectsUnsupportedIlocFieldWidthsWithoutCrashing() {
+        val iloc = box("iloc", byteArrayOf(0,1,0,0, 0x24,0x40, 0,0))
+        val meta = box("meta", byteArrayOf(0,0,0,0) + iloc)
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
+        assertTrue(result.warnings.any { it.contains("iloc item locations") })
+    }
+
     private fun box(type: String, payload: ByteArray): ByteArray {
         val size = payload.size + 8
         return byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(),
