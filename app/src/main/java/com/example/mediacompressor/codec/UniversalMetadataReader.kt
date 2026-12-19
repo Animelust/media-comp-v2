@@ -185,9 +185,14 @@ object UniversalMetadataReader {
             val size = (sizeBytes[0].toLong() and 255) or ((sizeBytes[1].toLong() and 255) shl 8) or
                 ((sizeBytes[2].toLong() and 255) shl 16) or ((sizeBytes[3].toLong() and 255) shl 24)
             remaining -= 8
-            if (size > MAX_METADATA_BYTES || size > remaining) { warnings += "Invalid or oversized WebP chunk."; break }
+            if (size > remaining) { warnings += "Invalid WebP chunk length."; break }
             val name = String(type, Charsets.US_ASCII)
-            if (name == "EXIF" || name == "ICCP" || name == "XMP ") {
+            val isMetadata = name == "EXIF" || name == "ICCP" || name == "XMP "
+            if (isMetadata && size > MAX_METADATA_BYTES) {
+                warnings += "WebP metadata chunk exceeds the 32 MiB safety limit."
+                break
+            }
+            if (isMetadata) {
                 if (totalMetadata + size > MAX_METADATA_BYTES) {
                     warnings += "WebP metadata scan stopped at the 32 MiB safety limit."
                     break
