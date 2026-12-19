@@ -49,4 +49,23 @@ class VideoBitratePolicyTest {
             Quality.NEAR_LOSSLESS,
         )
     }
+    @Test
+    fun hdrVideoSignalsAreRecognizedAndSdrIsAllowed() {
+        assertTrue(VideoHdrPolicy.isHdr(6, false)) // SMPTE ST 2084 / PQ
+        assertTrue(VideoHdrPolicy.isHdr(7, false)) // HLG
+        assertTrue(VideoHdrPolicy.isHdr(null, true)) // Static HDR metadata alone
+        assertTrue(VideoHdrPolicy.isHdr(null, false, "video/dolby-vision"))
+        assertTrue(!VideoHdrPolicy.isHdr(3, false)) // SDR video transfer
+        assertTrue(!VideoHdrPolicy.isHdr(null, false))
+    }
+
+    @Test
+    fun ambiguousOrMalformedVideoColourSignallingIsNotTreatedAsSdr() {
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(true, null, false, null))
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(false, null, true, null))
+        assertTrue(!VideoHdrPolicy.isColorMetadataReadable(false, null, true, 6)) // BT.2020 without transfer.
+        assertTrue(VideoHdrPolicy.isColorMetadataReadable(true, 3, true, 1)) // SDR BT.709.
+        assertTrue(VideoHdrPolicy.isColorMetadataReadable(false, null, false, null)) // No optional keys.
+    }
+
 }

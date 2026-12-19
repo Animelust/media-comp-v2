@@ -56,7 +56,21 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val ids = AtomicLong(System.currentTimeMillis())
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { dao.recoverInterrupted(); dao.observeAll().first().filter { it.status == "QUEUED" }.forEach { MediaQueueScheduler.enqueue(app, it.id) } }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Only recover RUNNING rows that no longer have unfinished WorkManager work.
+            // A background worker can outlive the Activity/ViewModel and must not be reset
+            // by a second UI instance while it is still encoding.
+            dao.observeAll().first()
+                .filter { it.status == "RUNNING" }
+                .forEach { job ->
+                    if (!MediaQueueScheduler.hasUnfinishedWork(app, job.id)) {
+                        dao.recoverInterrupted(job.id)
+                    }
+                }
+            dao.observeAll().first()
+                .filter { it.status == "QUEUED" }
+                .forEach { MediaQueueScheduler.enqueue(app, it.id) }
+        }
         viewModelScope.launch {
             combine(dao.observeAll(), settings) { stored, ui ->
                 ui.copy(
@@ -101,7 +115,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun removeJob(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            MediaQueueScheduler.cancel(app, id)
+            // Do not cancel an individual WorkRequest in the shared serial chain:
+            // WorkManager can cancel downstream dependents as well. Removing the Room
+            // row makes a queued worker a no-op; an active worker discards its output
+            // after the encode completes when it observes that the row no longer exists.
             dao.delete(id)
         }
     }
@@ -139,7 +156,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun cancel() {
         viewModelScope.launch(Dispatchers.IO) {
-            dao.observeAll().first().filter { it.status == "QUEUED" || it.status == "RUNNING" }.forEach { MediaQueueScheduler.cancel(app, it.id) }
+            MediaQueueScheduler.cancelAll(app)
             dao.cancelActive()
         }
     }

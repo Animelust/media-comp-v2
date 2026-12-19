@@ -21,9 +21,11 @@ import com.example.mediacompressor.codec.VideoCodec
 import com.example.mediacompressor.codec.VideoEncoder
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 
 class MediaJobWorker(
@@ -55,65 +57,115 @@ class MediaJobWorker(
 
     override suspend fun doWork(): Result {
         val id = inputData.getLong(KEY_ID, -1L)
-        if (id < 0L) return Result.failure()
-        val job = dao.get(id) ?: return Result.failure()
-        val source = Uri.parse(job.uri)
-        val imageFormat = runCatching { ImageFormat.valueOf(job.imageFormat) }.getOrNull()
-            ?: return fail(job, "Unsupported image format")
-        val videoCodec = runCatching { VideoCodec.valueOf(job.videoCodec) }.getOrNull()
-            ?: return fail(job, "Unsupported video codec")
-        val quality = runCatching { Quality.valueOf(job.quality) }.getOrNull()
-            ?: return fail(job, "Unsupported quality preset")
-        val ext = if (job.isVideo) "mp4" else imageFormat.ext
-        val mime = if (job.isVideo) "video/mp4" else imageFormat.mime
-        val output = File(applicationContext.cacheDir, "out_${job.id}.$ext")
+        if (id < 0L) return Result.success()
 
-        setForeground(getForegroundInfo())
-        dao.upsert(job.copy(status = "RUNNING", progress = 0f, note = null))
-        setProgress(Data.Builder().putFloat(KEY_PROGRESS, 0f).build())
-        try {
+        // A unique WorkRequest can be replayed after process death or duplicate enqueue.
+        // The serial WorkManager chain means a RUNNING row seen by a restarted worker
+        // is an interrupted attempt, not a concurrent active encode. Reclaim QUEUED or
+        // RUNNING atomically; terminal states and deleted rows remain no-ops.
+        val initial = dao.get(id) ?: return Result.success()
+        if (initial.status != "QUEUED" && initial.status != "RUNNING") return Result.success()
+        if (dao.claimQueuedOrInterrupted(id) != 1) return Result.success()
+        val job = dao.get(id) ?: return Result.success()
+
+        var encodedOutput: File? = null
+        var publishedUri: Uri? = null
+        return try {
+            setForeground(getForegroundInfo())
+            setProgress(Data.Builder().putFloat(KEY_PROGRESS, 0f).build())
+
+            val source = Uri.parse(job.uri)
+            val imageFormat = runCatching { ImageFormat.valueOf(job.imageFormat) }.getOrNull()
+                ?: return fail(id, "Unsupported image format")
+            val videoCodec = runCatching { VideoCodec.valueOf(job.videoCodec) }.getOrNull()
+                ?: return fail(id, "Unsupported video codec")
+            val quality = runCatching { Quality.valueOf(job.quality) }.getOrNull()
+                ?: return fail(id, "Unsupported quality preset")
+            val ext = if (job.isVideo) "mp4" else imageFormat.ext
+            val mime = if (job.isVideo) "video/mp4" else imageFormat.mime
+            val actualOutput = File(applicationContext.cacheDir, "out_$id.$ext")
+            encodedOutput = actualOutput
+
             if (job.isVideo) {
-                VideoEncoder(applicationContext).encode(source, videoCodec, quality, output) { value ->
-                    setProgressAsync(Data.Builder().putFloat(KEY_PROGRESS, value.coerceIn(0f, 1f)).build())
-                    progressScope.launch { dao.updateProgress(id, value.coerceIn(0f, 1f)) }
+                VideoEncoder(applicationContext).encode(source, videoCodec, quality, actualOutput) { value ->
+                    val progress = value.coerceIn(0f, 1f)
+                    setProgressAsync(Data.Builder().putFloat(KEY_PROGRESS, progress).build())
+                    progressScope.launch { dao.updateProgress(id, progress) }
                 }
             } else {
                 withContext(Dispatchers.Default) {
                     ImageEncoder(applicationContext).encode(
-                        source, imageFormat, quality, job.jxlLosslessJpeg, output,
+                        source, imageFormat, quality, job.jxlLosslessJpeg, actualOutput,
                     )
                 }
             }
-            check(output.isFile && output.length() > 0L) { "Encoder returned an empty output file." }
-            val suffix = if (job.isVideo) videoCodec.name.lowercase() else imageFormat.name.lowercase()
-            val base = job.name.substringBeforeLast('.', job.name)
-            val savedName = "${base}_${suffix}.$ext"
-            val bytes = output.length()
-            val uri = withContext(Dispatchers.IO) {
-                MediaSaver.saveToDownloads(applicationContext, output, savedName, mime)
+            check(actualOutput.isFile && actualOutput.length() > 0L) {
+                "Encoder returned an empty output file."
             }
-            val note = if (job.inputBytes > 0 && bytes >= job.inputBytes) {
+
+            // If a user removed/cancelled the row while an encoder was running, do not
+            // publish a completed file for a job that is no longer RUNNING.
+            if (dao.get(id)?.status != "RUNNING") return Result.success()
+
+            val suffix = if (job.isVideo) videoCodec.name.lowercase() else imageFormat.name.lowercase()
+            val safeBase = sanitizeFileBaseName(job.name.substringBeforeLast('.', job.name))
+            val savedName = "${safeBase}_${suffix}.$ext"
+            val bytes = actualOutput.length()
+            val uri = withContext(NonCancellable + Dispatchers.IO) {
+                MediaSaver.saveToDownloads(applicationContext, actualOutput, savedName, mime).also {
+                    // Store the URI before returning across the cancellable dispatcher boundary.
+                    publishedUri = it
+                }
+            }
+            publishedUri = uri
+
+            val note = if (job.inputBytes > 0 && bytes > job.inputBytes) {
                 "Output is larger than the original. Keep the original."
             } else "Saved to Downloads/Compressed"
-            dao.upsert(job.copy(
-                status = "DONE", progress = 1f, outputBytes = bytes,
-                outputUri = uri.toString(), outputMime = mime, note = note,
-                updatedAt = System.currentTimeMillis(),
-            ))
+
+            val committed = dao.markDone(
+                id = id,
+                outputBytes = bytes,
+                outputUri = uri.toString(),
+                outputMime = mime,
+                note = note,
+            )
+            if (committed != 1) {
+                deletePublishedOutput(uri)
+                publishedUri = null
+                return Result.success()
+            }
+            publishedUri = null
             Result.success()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            if (dao.get(id) != null) dao.upsert(job.copy(status = "CANCELLED", note = "Cancelled", updatedAt = System.currentTimeMillis()))
+            publishedUri?.let(::deletePublishedOutput)
+            dao.markCancelled(id)
             throw cancelled
         } catch (error: Exception) {
-            fail(job, error.message ?: error.javaClass.simpleName)
+            publishedUri?.let(::deletePublishedOutput)
+            fail(id, error.message ?: error.javaClass.simpleName)
         } finally {
-            output.delete()
+            progressScope.cancel()
+            encodedOutput?.delete()
         }
     }
 
-    private suspend fun fail(job: StoredMediaJob, message: String): Result {
-        dao.upsert(job.copy(status = "FAILED", note = message, updatedAt = System.currentTimeMillis()))
-        return Result.failure()
+    private suspend fun fail(id: Long, message: String): Result {
+        // Per-item failure must not fail the serial WorkManager chain and cancel later items.
+        // The database status is the durable source of truth for the UI.
+        dao.markFailed(id, message)
+        return Result.success()
+    }
+
+    private fun deletePublishedOutput(uri: Uri) {
+        runCatching { applicationContext.contentResolver.delete(uri, null, null) }
+    }
+
+    private fun sanitizeFileBaseName(name: String): String {
+        val sanitized = name.replace(Regex("""[/\\\p{Cntrl}]"""), "_")
+            .trim(' ', '.')
+            .take(120)
+        return sanitized.ifBlank { "media" }
     }
 
     companion object {

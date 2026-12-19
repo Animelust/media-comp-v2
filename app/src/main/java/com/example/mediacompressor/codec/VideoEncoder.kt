@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
@@ -26,6 +27,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -38,6 +40,8 @@ data class VideoInfo(
     val fps: Float,
     val bitrate: Long,
     val durationMs: Long,
+    val hasHdrColor: Boolean = false,
+    val colorMetadataReadable: Boolean = true,
 )
 
 object VideoProbe {
@@ -50,32 +54,111 @@ object VideoProbe {
             val height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
             val bitrate = meta(MediaMetadataRetriever.METADATA_KEY_BITRATE)
             val duration = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            return VideoInfo(width, height, frameRate(context, uri), bitrate, duration)
+            val retrieverTransfer = if (Build.VERSION.SDK_INT >= 30) {
+                meta(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER).toInt().takeIf { it > 0 }
+            } else null
+            val retrieverStandard = if (Build.VERSION.SDK_INT >= 30) {
+                meta(MediaMetadataRetriever.METADATA_KEY_COLOR_STANDARD).toInt().takeIf { it > 0 }
+            } else null
+            val track = readVideoTrack(context, uri, retrieverTransfer, retrieverStandard)
+            return VideoInfo(width, height, track.frameRate, bitrate, duration, track.hasHdrColor, track.metadataReadable)
         } finally {
             retriever.release()
         }
     }
 
-    private fun frameRate(context: Context, uri: Uri): Float {
+    private data class VideoTrackInfo(val frameRate: Float, val hasHdrColor: Boolean, val metadataReadable: Boolean)
+
+    private fun readVideoTrack(
+        context: Context,
+        uri: Uri,
+        retrieverTransfer: Int?,
+        retrieverStandard: Int?,
+    ): VideoTrackInfo {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
             for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
-                    f.containsKey(MediaFormat.KEY_FRAME_RATE)
-                ) {
-                    return runCatching { f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
-                        .getOrElse { f.getFloat(MediaFormat.KEY_FRAME_RATE) }
-                }
+                val format = extractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+
+                val fps = if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
+                        .getOrElse { runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(30f) }
+                } else 30f
+                val formatHasTransferKey = format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)
+                val formatTransfer = if (formatHasTransferKey) {
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()?.takeIf { it > 0 }
+                } else null
+                val hasTransferKey = formatHasTransferKey || retrieverTransfer != null
+                val transfer = formatTransfer ?: retrieverTransfer
+                val formatHasStandardKey = format.containsKey(MediaFormat.KEY_COLOR_STANDARD)
+                val formatStandard = if (formatHasStandardKey) {
+                    runCatching { format.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()?.takeIf { it > 0 }
+                } else null
+                val hasStandardKey = formatHasStandardKey || retrieverStandard != null
+                val standard = formatStandard ?: retrieverStandard
+                // Presence of static HDR metadata or a Dolby Vision MIME is an HDR signal even
+                // when the transfer key is missing or stripped by the extractor.
+                val hasStaticHdrInfo = format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)
+                val mime = format.getString(MediaFormat.KEY_MIME)
+                val metadataReadable = VideoHdrPolicy.isColorMetadataReadable(
+                    hasTransferKey,
+                    transfer,
+                    hasStandardKey,
+                    standard,
+                )
+                return VideoTrackInfo(
+                    fps.takeIf { it.isFinite() && it > 0f } ?: 30f,
+                    VideoHdrPolicy.isHdr(transfer, hasStaticHdrInfo, mime),
+                    metadataReadable,
+                )
             }
+            return VideoTrackInfo(
+                30f,
+                VideoHdrPolicy.isHdr(retrieverTransfer, false),
+                VideoHdrPolicy.isColorMetadataReadable(
+                    retrieverTransfer != null,
+                    retrieverTransfer,
+                    retrieverStandard != null,
+                    retrieverStandard,
+                ),
+            )
         } catch (_: Exception) {
-            // fall through
+            // If MediaExtractor fails, use the independent retriever colour tags where possible.
+            return VideoTrackInfo(
+                30f,
+                VideoHdrPolicy.isHdr(retrieverTransfer, false),
+                VideoHdrPolicy.isColorMetadataReadable(
+                    retrieverTransfer != null,
+                    retrieverTransfer,
+                    retrieverStandard != null,
+                    retrieverStandard,
+                ),
+            )
         } finally {
             extractor.release()
         }
-        return 30f
     }
+}
+
+/** HDR video is blocked until the Media3 export path has verified preservation end-to-end. */
+internal object VideoHdrPolicy {
+    fun isHdr(transfer: Int?, hasStaticHdrInfo: Boolean, mime: String? = null): Boolean =
+        hasStaticHdrInfo ||
+            transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+            transfer == MediaFormat.COLOR_TRANSFER_HLG ||
+            mime?.contains("dolby-vision", ignoreCase = true) == true
+
+    fun isColorMetadataReadable(
+        hasTransferKey: Boolean,
+        transfer: Int?,
+        hasStandardKey: Boolean,
+        standard: Int?,
+    ): Boolean =
+        (!hasTransferKey || transfer != null) &&
+            (!hasStandardKey || standard != null) &&
+            !(standard == MediaFormat.COLOR_STANDARD_BT2020 && transfer == null)
 }
 
 /** Pure bitrate policy so its bounds can be covered by local unit tests. */
@@ -118,6 +201,12 @@ class VideoEncoder(private val context: Context) {
         unavailableReason(codec)?.let { error(it) }
         val info = VideoProbe.probe(context, src)
         require(info.width > 0 && info.height > 0) { "Unable to read video dimensions from the selected file." }
+        require(info.colorMetadataReadable) {
+            "The video colour metadata is missing, malformed or ambiguous (for example BT.2020 without a transfer function). Export was blocked rather than assuming the source is SDR."
+        }
+        require(!info.hasHdrColor) {
+            "HDR video (PQ/HLG or static HDR metadata) was detected. The current Media3 export path does not yet verify HDR colour, transfer-function and static-metadata preservation, so conversion was blocked to avoid silently flattening or mis-tagging the video."
+        }
 
         if (codec == VideoCodec.AV1 && !CodecSupport.hasEncoder(VideoCodec.AV1.mime)) {
             Av1SoftwareEngine.encode(context, src, quality, out, info.durationMs, onProgress)

@@ -63,16 +63,27 @@ object ExifUtil {
             return v
         }
 
+        if (u16(2) != 42) return tiff // TIFF magic number.
         val ifd = u32(4)
-        if (ifd < 8 || ifd + 2 > tiff.size) return tiff
+        if (ifd < 8L || ifd > tiff.size.toLong() - 2L) return tiff
         val ifdOffset = ifd.toInt()
         val count = u16(ifdOffset)
         val out = tiff.copyOf()
         for (i in 0 until count) {
-            val entry = ifdOffset + 2 + i * 12
-            if (entry + 12 > tiff.size) break
-            if (u16(entry) == 0x0112) { // Orientation, type SHORT, value stored inline
-                if (littleEndian) { out[entry + 8] = 1; out[entry + 9] = 0 } else { out[entry + 8] = 0; out[entry + 9] = 1 }
+            val entryLong = ifd + 2L + i.toLong() * 12L
+            if (entryLong > tiff.size.toLong() - 12L) break
+            val entry = entryLong.toInt()
+            if (u16(entry) == 0x0112) {
+                // Only rewrite the standard inline Orientation SHORT with one value.
+                // Other types/counts may use an offset or a different representation.
+                if (u16(entry + 2) != 3 || u32(entry + 4) != 1L) return tiff
+                if (littleEndian) {
+                    out[entry + 8] = 1
+                    out[entry + 9] = 0
+                } else {
+                    out[entry + 8] = 0
+                    out[entry + 9] = 1
+                }
                 break
             }
         }

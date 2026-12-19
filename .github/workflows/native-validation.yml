@@ -1,0 +1,79 @@
+name: Native codec validation
+
+on:
+  pull_request:
+    paths:
+      - "app/src/main/cpp/**"
+      - "scripts/build_native.sh"
+      - "scripts/test_f16_conversion.cpp"
+      - "scripts/test_mdcv_metadata.cpp"
+      - "app/src/main/cpp/mdcv_metadata.h"
+      - "app/build.gradle.kts"
+      - ".github/workflows/native-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-codec-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test binary16 to UNORM16 conversion
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp \
+            scripts/test_f16_conversion.cpp -o /tmp/test_f16_conversion
+          /tmp/test_f16_conversion
+
+      - name: Test mastering-display metadata parser
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp \
+            scripts/test_mdcv_metadata.cpp -o /tmp/test_mdcv_metadata
+          /tmp/test_mdcv_metadata
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install NDK r28c
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          add-to-path: false
+
+      - name: Install CMake and Ninja
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build
+
+      - name: Cache native static libraries
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/cpp/prebuilt
+          key: native-${{ runner.os }}-ndk-r28c-api29-${{ hashFiles('scripts/build_native.sh') }}
+
+      - name: Build libaom, libavif and libjxl
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: ./scripts/build_native.sh
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Compile Android JNI library (no APK assembly)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: gradle :app:externalNativeBuildDebug --stacktrace

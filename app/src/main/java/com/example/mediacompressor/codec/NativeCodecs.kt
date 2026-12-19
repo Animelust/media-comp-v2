@@ -23,10 +23,38 @@ object NativeCodecs {
         hasAlpha: Boolean,
         colorPrimaries: Int,
         transfer: Int,
+        matrixCoefficients: Int,
+        fullRange: Boolean,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        maxFrameAverageLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
+    ): String?
+
+    /** High-precision AVIF path. Accepts an RGBA_F16 bitmap and converts it to the requested AVIF depth. */
+    external fun encodeAvifF16(
+        bitmap: Bitmap,
+        outPath: String,
+        quality: Int,
+        speed: Int,
+        yuv444: Boolean,
+        depth: Int,
+        lossless: Boolean,
+        hasAlpha: Boolean,
+        colorPrimaries: Int,
+        transfer: Int,
+        matrixCoefficients: Int,
+        fullRange: Boolean,
+        exif: ByteArray?,
+        icc: ByteArray?,
+        xmp: ByteArray?,
+        threads: Int,
+        maxContentLightLevel: Int,
+        maxFrameAverageLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     external fun encodeJxl(
@@ -37,13 +65,17 @@ object NativeCodecs {
         lossless: Boolean,
         hasAlpha: Boolean,
         displayP3: Boolean,
+        cicpPrimaries: Int,
+        cicpTransfer: Int,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
-    /** High-precision JPEG XL path. Bitmap must be RGBA_F16 with IEEE half-float channels. */
+    /** High-precision JPEG XL path. Bitmap must be RGBA_F16; CICP primaries/transfer describe RGB samples when ICC is absent. */
     external fun encodeJxlF16(
         bitmap: Bitmap,
         outPath: String,
@@ -52,10 +84,14 @@ object NativeCodecs {
         lossless: Boolean,
         hasAlpha: Boolean,
         displayP3: Boolean,
+        cicpPrimaries: Int,
+        cicpTransfer: Int,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
+        maxContentLightLevel: Int,
+        masteringDisplayMetadata: ByteArray?,
     ): String?
 
     /** Reversible JPEG -> JPEG XL; the original JPEG can be reconstructed bit-for-bit. */

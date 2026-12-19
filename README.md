@@ -4,9 +4,7 @@ Re-encodes photos to **AVIF**, **JPEG XL** or **HEIC**, and videos to **H.265/HE
 near-lossless quality at a smaller size. Kotlin + Jetpack Compose UI, native C++ for the codecs that Android
 doesn't provide.
 
-> **Status: prototype under active validation.** A feature branch adds a redesigned UI, queue handling improvements,
-> runtime encoder diagnostics, and large-image memory guards. GitHub Actions is configured to build pull requests,
-> but a successful build and physical-device test are still required before treating this as release-ready.
+> **Status: prototype under active validation.** Unit tests pass and CI has successfully built the pinned native codec libraries and compiled the Android JNI library. The APK has not yet been built or validated on a physical device. The APK workflow remains manual-only.
 
 ## Samsung Galaxy S25 Ultra target
 
@@ -24,7 +22,7 @@ use a lower-resolution source until a streaming/tiled pipeline is implemented.
 
 | Output | Engine | Notes |
 |---|---|---|
-| AVIF | libavif + libaom, built from source (native) | 4:4:4, 10-bit, quality 90 by default. Archive preset is mathematically lossless. |
+| AVIF | libavif + libaom, built from source (native) | 4:4:4, 10-bit, quality 90 by default. Supports an F16-to-10/12-bit path for supported HDR sources; that path is lossy and rejects out-of-range samples rather than clipping. Archive preset is mathematically lossless for the 8-bit path. |
 | JPEG XL | libjxl, built from source (native) | Distance 0.5 by default. JPEG inputs can use **reversible recompression**: smaller file, original JPEG recoverable bit-for-bit. |
 | HEIC | `androidx.heifwriter` (platform HEVC encoder) | Hardware encoder: fast, but never bit-exact and sRGB only. Chosen over x265 to avoid GPL. |
 | H.265 / HEVC | Media3 Transformer (MediaCodec) | Bitrate target = pixels × fps × bits-per-pixel, capped at the source bitrate. Audio passed through. |
@@ -66,15 +64,16 @@ Software AV1 on a phone is very slow.
 - Foreground service type is selected by Android version: `mediaProcessing` on Android 15+ and the declared `dataSync` fallback on older supported versions. Android can still enforce foreground-service time budgets.
 - Native AVIF/JXL encoder and parallel-runner allocations are checked before use; failures return actionable errors instead of dereferencing null allocations.
 - Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
-- CI runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs.
+- The manual `Build APK` workflow runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs. It is not triggered by pushes or pull requests. Separate pull-request workflows validate Kotlin unit tests and native JNI compilation without assembling an APK.
 
 The queue now uses Room plus WorkManager foreground workers. Queue records and conversion settings survive Activity recreation and process death; stale RUNNING records are recovered and queued work is rescheduled on app startup. Jobs are chained serially to limit simultaneous high-memory encodes. This is a first durable implementation, not exactly-once processing: a process death around output publication can still cause a repeated encode, and source URI access depends on persistable provider grants.
 
-## Validation still required
+## Validation status and remaining device checks
 
-- Run the GitHub Actions build on the current pull-request head and fix any compile/native-link errors it finds.
-- Install the generated debug APK on a Galaxy S25 Ultra and test AVIF, JPEG XL, HEIC, HEVC and AV1 independently.
-- Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata, cancellation and thermal throttling.
+- **Passed in CI on the current review head:** Kotlin/Android unit tests; host tests for binary16-to-UNORM16 and mastering-display metadata parsing; Android JNI CMake compilation for arm64-v8a. The pinned libaom, libavif and libjxl dependencies had also built successfully earlier in this branch.
+- **Not yet done:** run the manual APK workflow and install the APK on a Galaxy S25 Ultra.
+- Test AVIF, JPEG XL, HEIC, HEVC and AV1 independently on-device.
+- Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata round-trip, cancellation, process death and thermal throttling.
 
 ## Safe rollback and versioning
 
@@ -97,20 +96,17 @@ Continue development on feature branches and merge through pull requests. Avoid 
 
 ## Unverified (check these first)
 
-- `scripts/build_native.sh`: library flags and the pinned tags (aom v3.12.1, libavif v1.3.0, libjxl v0.11.1) are
-  from memory and docs, not a run. The libavif-finds-libaom step and the highway/brotli static-lib names are the
-  likeliest to need edits.
-- `androidx.heifwriter:heifwriter:1.2.0` and `androidx.media3:*:1.11.1` exist, but I didn't confirm their `minSdk`
-  / `compileSdk` requirements against this project (minSdk 29, compileSdk 36). Bump AGP/compileSdk if Gradle complains.
+- `scripts/build_native.sh` has now completed successfully in CI with NDK r28c/API 29 for arm64-v8a, and the JNI CMake target has compiled. Re-run it after changing codec versions or native build flags.
+- AndroidX HEIFWriter and Media3 dependencies compile under this project's minSdk 29 / compileSdk 36 configuration; their hardware behaviour and output metadata still require physical-device validation.
 - EXIF in HEIC: passed to `HeifWriter.addExifData` as a TIFF-header-first payload. Check the output with an EXIF viewer.
 - Media3 only picks a bitrate; encoder behavior varies by chipset. Test your device.
 
 ## Known limitations
 
-- **Metadata:** EXIF is carried over for JPEG sources only. HEIC/PNG sources lose EXIF. XMP is not copied.
-- **Android 14+ Ultra HDR JPEGs and motion photos:** only the base SDR image is converted; gain map / video are dropped.
-- **Color:** only sRGB and Display P3 are tagged; other color spaces are converted to sRGB. HEIC is always sRGB.
-- **Memory:** photos are decoded at full resolution (RGBA, 4 bytes/pixel); very large panoramas may run out of memory.
+- **Metadata:** JPEG reads EXIF, ICC, standard XMP and bounded extended XMP (reassembled by GUID/MD5); PNG validates metadata-chunk CRCs and reads eXIf/iCCP/XMP iTXt/cICP; WebP reads EXIF/ICCP/XMP. HEIF/AVIF EXIF/XMP item extraction requires a seekable file descriptor and a primary-image cdsc association; non-seekable providers do not extract those item payloads. AVIF/JXL writers accept EXIF/ICC/XMP; the current HEIC writer accepts EXIF only. The ICC gate checks RGB header/tag-table plausibility, not full ICC conformance. MakerNote/GPS fidelity is not verified.
+- **Android 14+ Ultra HDR JPEGs and motion photos:** detected gain-map sources are rejected rather than flattened or silently dropping the auxiliary image. Motion-photo video preservation is not implemented.
+- **Color/HDR:** JPEG XL and AVIF have guarded F16 paths for BT.2020 PQ/HLG. AVIF converts normalized binary16 samples to 16-bit integer RGB before libavif's 10/12-bit YUV conversion; non-finite or out-of-range samples are rejected, not clipped. Profileless HDR requires matching Android BT.2020 PQ/HLG colour spaces and supported CICP signalling; otherwise a plausible RGB ICC profile is required. ISO-BMFF CLLI and mastering-display data are parsed and AVIF output writes both. JPEG XL maps maxCLL or the mastering maximum to its intensity_target; it does not preserve maxFALL or the complete mdcv chromaticity payload. HEIC remains an SDR platform path. HDR still needs real camera-file, decoder and device round-trip validation.
+- **Memory:** photos are decoded at full resolution. The admission guard reserves more working memory for F16 and wide-gamut paths (24 estimated bytes per pixel versus 16 for the standard path); very large panoramas may still be rejected or exceed actual codec needs.
 - **Output location:** `Downloads/Compressed` (MediaStore's image collection rejects `image/jxl`).
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
 - **Licensing:** libaom, libavif, libjxl are BSD-style; HeifWriter and Media3 are Apache-2.0. No GPL code is bundled.
@@ -122,12 +118,14 @@ Continue development on feature branches and merge through pull requests. Avoid 
 The queue is stored in Room (`media-queue.db`) rather than only in the Activity-scoped ViewModel. Each selected item records its source URI, format settings, status and output details. A WorkManager worker performs each encode as a foreground task, so Android can reschedule work after process death and the app can restore queue state after restart.
 
 - Jobs are persisted before they are scheduled.
-- Each job uses unique WorkManager work to avoid duplicate scheduling.
-- Startup changes stale `RUNNING` rows back to `QUEUED` and schedules queued work again.
-- User cancellation cancels active WorkManager requests and marks active queue rows cancelled.
+- WorkManager uses one serial chain for the queue. A worker atomically claims a `QUEUED` row or reclaims a `RUNNING` row when WorkManager resumes an interrupted attempt; terminal rows and deleted rows are no-ops.
+- Progress updates, completion, failure and cancellation are conditional on the row still being `RUNNING`, so late writes cannot overwrite a terminal state.
+- A failed item is recorded as `FAILED` without failing the WorkManager chain; later queued items can continue.
+- Startup checks each `RUNNING` row against its WorkManager request and resets it only when no unfinished request exists, avoiding interference with a worker that is still running after Activity recreation.
+- Cancel-all cancels active WorkManager requests and marks active rows cancelled. Removing one item deletes its Room row without cancelling the shared serial chain; if the item was already encoding, the worker discards its output when it sees that the row has been removed. The current synchronous image codecs cannot be interrupted mid-call, so CPU work may continue until that encode returns.
 - Work is offline and does not require network access.
 
-This is a first durable-queue implementation, not a claim of exactly-once encoding. A process can die after a file is written but before the database commit; the job may be encoded again. Output naming and MediaStore cleanup should be reviewed for duplicate handling. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
+This is a durable queue with duplicate-claim protection, not exactly-once encoding. A process can die after a file is written to MediaStore but before the database commit; the job may be encoded again and an orphan/duplicate output is possible. Output naming and orphan cleanup still need end-to-end process-death tests. URI access also depends on the source provider granting persistable read access; providers that do not support it may become unavailable after process death.
 
 Room schema migrations must be added before changing the database entity in future releases. The queue currently uses one worker per item; concurrency is governed by WorkManager and should be explicitly bounded after measuring memory and thermal behavior on target devices.
 
@@ -140,22 +138,27 @@ True tiled encoding is not a safe drop-in change for the current JNI API: AVIF a
 
 ### APK build policy
 
-The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
+The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. The separate `Unit tests` workflow runs `testDebugUnitTest` on pull requests and by manual dispatch; it does not assemble an APK. The `Native codec validation` workflow builds codec dependencies and compiles JNI without assembling an APK. The `Build APK` workflow remains manual-only.
 
 
 ## Image quality, metadata and HDR preservation
 
-The quality/metadata work is being introduced conservatively:
+The quality, metadata and HDR paths are deliberately guarded:
 
-- AVIF and JPEG XL native entry points accept the original JPEG EXIF TIFF payload, complete assembled ICC profile, and standard XMP packet. JPEG XL also retains the existing reversible JPEG-to-JXL path, which stores the JPEG reconstruction data.
-- EXIF orientation is reset only because Android's decoder applies the orientation to the pixel buffer. Other EXIF fields are retained.
-- JPEG ICC APP2 chunks are reassembled in sequence order. The metadata reader parses only header segments and does not buffer the compressed image stream.
-- Encoder thread count is capped to leave CPU capacity for Android and is reduced when Android reports moderate, severe, or critical thermal status. It does not attempt to force the phone beyond its thermal limits.
-- The encoder still uses CPU-based libaom/libjxl for AVIF/JXL. GPU acceleration is not claimed; the platform HEIC path is delegated to Android's hardware/software codec implementation.
+- AVIF and JPEG XL native entry points accept EXIF TIFF, assembled ICC and standard XMP. JPEG XL also retains reversible JPEG-to-JXL recompression.
+- JPEG APP1 extended XMP is reassembled from bounded, out-of-order chunks when the standard packet references its GUID. The completed payload's MD5 is checked; incomplete or mismatched packets fall back to the standard packet. Unresolved extended-XMP references are treated conservatively as possible gain-map metadata.
+- PNG metadata chunks are CRC-checked before use. PNG XMP iTXt field terminators and compression flags are validated; WebP RIFF chunks are length/padding checked.
+- HEIF/AVIF metadata parsing associates properties and Exif/XMP items with the primary image. CICP, ICC, CLLI and mastering-display data are extracted from primary-image-associated properties.
+- AVIF/JXL have guarded F16 input paths for supported PQ/HLG sources. AVIF converts binary16 samples to 16-bit integer RGB for libavif's supported high-bit-depth conversion, then writes 10/12-bit output. Non-finite and out-of-range values are rejected; there is no silent clipping.
+- Profileless PQ/HLG requires Android's matching BT.2020 PQ/HLG F16 colour space and compatible container CICP. If an ICC profile is present, its header and tag-table structure must pass the RGB plausibility gate; this is not a full ICC implementation.
+- AVIF preserves parsed CLLI maxCLL/maxPALL and the 24-byte mastering-display property. JPEG XL maps maxCLL or the mastering display's maximum luminance to its intensity_target; it does not currently preserve maxFALL or the complete mastering-display chromaticity payload.
+- Display P3 (CICP primaries 12) uses P3-D65 chromaticities, not libjxl's DCI-P3 built-in primaries.
+- Gain maps are not reconstructed or re-encoded. Detection includes standard XMP markers, linked auxC items and ISO 21496 tmap derived-image items; detected sources are rejected rather than flattened.
+- HDR video export is also blocked until the Media3 path can prove transfer-function and static-metadata preservation. It checks extractor and retriever colour tags and fails closed when colour signalling is ambiguous.
+- EXIF orientation is reset only because Android's decoder applies orientation to pixels. Other EXIF fields are carried through where supported, but GPS/MakerNote fidelity is not verified.
+- Encoder threads leave CPU headroom and back off when Android reports moderate, severe or critical thermal status. AVIF/JXL remain CPU encodes; GPU acceleration is not claimed.
 
-**HDR is not yet encoded end-to-end.** The current bitmap/JNI path is 8-bit RGBA and cannot preserve HDR pixel precision, PQ/HLG transfer functions, or Ultra HDR gain maps. Known PQ/HLG colour spaces and standard XMP gain-map markers are rejected rather than silently converted to SDR. This is a safety guard, not full HDR support. Extended XMP, gain-map variants without the standard markers, HEIF/AVIF source metadata, and non-JPEG EXIF/ICC extraction are not yet covered.
-
-The next HDR milestone must replace the 8-bit bitmap bridge with a high-bit-depth frame path, carry source CICP and ICC data into the codec, preserve mastering-display/content-light metadata and gain maps where the destination format supports them, and verify decoded HDR output on real devices. Until that work and round-trip tests exist, do not treat this branch as HDR-preserving.
+These are guarded codec paths, not a claim that HDR is fully production-ready. Actual HDR camera samples, independent decoder round-trips, metadata comparisons and physical-device testing are still required.
 
 The Archive preset is mathematically lossless only for the codecs/paths that explicitly implement lossless encoding. It does not guarantee a smaller file than the source, and the HEIC platform encoder remains lossy even at its highest quality setting.
 
@@ -169,3 +172,18 @@ For sources that Android exposes as BT.2020 PQ/HLG, the app requests the source 
 For any JPEG XL source colour space, the encoder now requires either an extractable ICC profile or one of the explicitly supported built-in sRGB/Display P3 profiles. Unsupported wide-gamut or transfer-function spaces are rejected instead of being mislabeled as sRGB. The F16 bridge also rejects NaN/infinity samples before handing them to libjxl.
 
 The AVIF path is still 8-bit RGBA and does not yet support HDR. No GPU encoding path is claimed. The F16 JPEG XL path needs native compilation, sample round-trip tests, and real-device validation before it should be considered production-ready.
+
+
+### Universal metadata reader — implementation status
+
+A format-neutral metadata model and bounded container reader are implemented on `feature/universal-metadata-hdr-pipeline`:
+
+- **JPEG:** existing APP1/APP2 parser supplies EXIF, standard XMP and fully reassembled ICC; gain-map XMP marker detection is retained.
+- **PNG:** reads eXIf, iCCP (including bounded decompression), Adobe XMP in iTXt, and cICP primaries/transfer/matrix/range signalling.
+- **WebP:** reads EXIF, ICCP and XMP RIFF chunks.
+- **HEIC/AVIF:** parses the bounded `meta` box, `pitm`, `ipco` and `ipma`; extracts primary-item `colr` ICC and `nclx` CICP signalling; and detects linked gain-map auxiliary markers. With a seekable descriptor, it resolves `iloc` method 0 (`mdat`) and method 1 (`idat`) extents, follows `cdsc` links to the primary image, extracts Exif TIFF and XMP payloads, and applies the HEIF Exif offset prefix. Metadata items without a primary-image relationship are not copied.
+- EXIF orientation is normalized after Android has applied pixel orientation. Raw container wrappers are not copied blindly between formats.
+
+The encoder now asks this reader for source metadata instead of only parsing JPEG. The current codec writers still have different capabilities: AVIF/JXL accept EXIF/ICC/XMP, while HEIC currently receives EXIF only. Metadata extraction for PNG/WebP is implemented in the reader, but end-to-end preservation must still be verified for each output codec.
+
+**Not complete yet:** HEIF/AVIF Exif/XMP extraction is available only through seekable descriptors and remains unvalidated against a broad corpus of real camera files; extended XMP; full GPS/MakerNote round-trip verification; 10-bit/16-bit source decode and AVIF/HEIC high-bit-depth frame submission; mastering-display/content-light metadata propagation; actual gain-map image extraction, association and encoding. Gain-map auxiliary type detection is a safety signal only, not gain-map preservation. The new parser tests have not yet been run in this environment.

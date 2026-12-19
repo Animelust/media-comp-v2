@@ -37,6 +37,37 @@ class ExifUtilTest {
     }
 
     @Test
+    fun malformedOrientationTypeIsLeftUntouched() {
+        val malformed = tiff(littleEndian = true, orientation = 6).also {
+            it[12] = 4 // LONG rather than SHORT.
+            it[13] = 0
+        }
+
+        assertArrayEquals(malformed, ExifUtil.withOrientationReset(malformed))
+    }
+
+    @Test
+    fun multipleOrientationValuesAreLeftUntouched() {
+        val malformed = tiff(littleEndian = true, orientation = 6).also {
+            it[14] = 2 // Count = 2, so the value is not a single inline SHORT.
+            it[15] = 0
+            it[16] = 0
+            it[17] = 0
+        }
+
+        assertArrayEquals(malformed, ExifUtil.withOrientationReset(malformed))
+    }
+
+    @Test
+    fun invalidTiffMagicIsLeftUntouched() {
+        val malformed = tiff(littleEndian = true, orientation = 6).also {
+            it[2] = 0x2B
+        }
+
+        assertArrayEquals(malformed, ExifUtil.withOrientationReset(malformed))
+    }
+
+    @Test
     fun extractsTiffPayloadFromJpegApp1Segment() {
         val tiff = tiff(littleEndian = true, orientation = 1)
         val payload = byteArrayOf(0x45, 0x78, 0x69, 0x66, 0x00, 0x00) + tiff
