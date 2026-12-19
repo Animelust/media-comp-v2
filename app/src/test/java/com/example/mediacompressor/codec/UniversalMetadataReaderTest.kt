@@ -18,7 +18,7 @@ class UniversalMetadataReaderTest {
         val png = ByteArrayOutputStream().apply {
             write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
             pngChunk("eXIf", exif)
-            chunk("iCCP", "profile\u0000".toByteArray() + byteArrayOf(0) + compressed)
+            pngChunk("iCCP", "profile\u0000".toByteArray() + byteArrayOf(0) + compressed)
             pngChunk("iTXt", itxt)
             pngChunk("cICP", byteArrayOf(9, 16, 9, 1))
             pngChunk("IEND", byteArrayOf())
@@ -73,6 +73,7 @@ class UniversalMetadataReaderTest {
     }
     private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
         write(le32(data.size)); write(type.toByteArray()); write(data)
+        if ((data.size and 1) != 0) write(0)
         val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
         write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
     }
