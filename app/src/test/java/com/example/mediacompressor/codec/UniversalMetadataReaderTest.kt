@@ -1,0 +1,74 @@
+package com.example.mediacompressor.codec
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.util.zip.CRC32
+import java.util.zip.DeflaterOutputStream
+import org.junit.Assert.*
+import org.junit.Test
+
+class UniversalMetadataReaderTest {
+    @Test fun readsPngExifIccXmpAndCicp() {
+        val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
+        val icc = "test-profile".toByteArray()
+        val compressed = ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(icc) } }.toByteArray()
+        val xmp = "<x:xmpmeta/>".toByteArray()
+        val itxt = "XML:com.adobe.xmp\u0000".toByteArray() + byteArrayOf(0, 0) +
+            byteArrayOf(0) + byteArrayOf(0) + xmp
+        val png = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            chunk("eXIf", exif)
+            chunk("iCCP", "profile\u0000".toByteArray() + byteArrayOf(0) + compressed)
+            chunk("iTXt", itxt)
+            chunk("cICP", byteArrayOf(9, 16, 9, 1))
+            chunk("IEND", byteArrayOf())
+        }.toByteArray()
+
+        val result = UniversalMetadataReader.read(png.inputStream())
+        assertEquals(SourceImageFormat.PNG, result.sourceFormat)
+        assertArrayEquals(exif, result.exifTiff)
+        assertArrayEquals(icc, result.iccProfile)
+        assertArrayEquals(xmp, result.xmp)
+        assertEquals(16, result.hdr.cicpTransfer)
+        assertEquals(true, result.hdr.fullRange)
+    }
+
+    @Test fun readsWebpExifIccAndXmp() {
+        val exif = byteArrayOf(0x49, 0x49, 0x2A, 0, 8, 0, 0, 0)
+        val icc = byteArrayOf(1, 2, 3)
+        val xmp = "<x:xmpmeta/>".toByteArray()
+        val chunks = ByteArrayOutputStream().apply {
+            chunk("EXIF", exif)
+            chunk("ICCP", icc)
+            chunk("XMP ", xmp)
+        }.toByteArray()
+        val webp = ByteArrayOutputStream().apply {
+            write("RIFF".toByteArray())
+            write(le32(4 + chunks.size))
+            write("WEBP".toByteArray())
+            write(chunks)
+        }.toByteArray()
+
+        val result = UniversalMetadataReader.read(webp.inputStream())
+        assertEquals(SourceImageFormat.WEBP, result.sourceFormat)
+        assertArrayEquals(exif, result.exifTiff)
+        assertArrayEquals(icc, result.iccProfile)
+        assertArrayEquals(xmp, result.xmp)
+    }
+
+    @Test fun identifiesIsoBmffWithoutPretendingMetadataWasExtracted() {
+        val ftyp = byteArrayOf(0,0,0,20) + "ftyp".toByteArray() + "avif".toByteArray() + byteArrayOf(0,0,0,0)
+        val result = UniversalMetadataReader.read(ftyp.inputStream())
+        assertEquals(SourceImageFormat.AVIF, result.sourceFormat)
+        assertNull(result.exifTiff)
+        assertTrue(result.warnings.any { it.contains("ISO-BMFF") })
+    }
+
+    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
+        write(le32(data.size)); write(type.toByteArray()); write(data)
+        val crc = CRC32().apply { update(type.toByteArray()); update(data) }.value.toInt()
+        write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
+    }
+    private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray, unused: Unit = Unit) = chunk(type, data)
+    private fun le32(v: Int) = byteArrayOf(v.toByte(), (v ushr 8).toByte(), (v ushr 16).toByte(), (v ushr 24).toByte())
+}
