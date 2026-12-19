@@ -51,6 +51,7 @@ object NativeCodecs {
         effort: Int,
         lossless: Boolean,
         hasAlpha: Boolean,
+        displayP3: Boolean,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
