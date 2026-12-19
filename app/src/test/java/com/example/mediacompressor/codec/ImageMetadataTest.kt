@@ -3,6 +3,7 @@ package com.example.mediacompressor.codec
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImageMetadataTest {
@@ -29,6 +30,41 @@ class ImageMetadataTest {
     }
 
     @Test
+    fun assemblesOutOfOrderExtendedXmpChunksReferencedByStandardPacket() {
+        val guid = "0123456789ABCDEF0123456789ABCDEF"
+        val extended = "<x:xmpmeta>hdrgm:Version=1.0</x:xmpmeta>".toByteArray()
+        val split = extended.size / 2
+        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val jpeg = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+            segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
+            segment(0xE1, extendedSegment(guid, extended.size, split, extended.copyOfRange(split, extended.size)))
+            segment(0xE1, extendedSegment(guid, extended.size, 0, extended.copyOfRange(0, split)))
+            write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
+        }.toByteArray()
+
+        val metadata = ImageMetadata.fromJpeg(jpeg.inputStream())
+
+        assertArrayEquals(extended, metadata.xmp)
+        assertTrue(metadata.hasHdrGainMap)
+    }
+
+    @Test
+    fun fallsBackToStandardXmpWhenExtendedPacketIsIncomplete() {
+        val guid = "0123456789ABCDEF0123456789ABCDEF"
+        val standard = """<x:xmpmeta xmpNote:HasExtendedXMP="$guid"/>""".toByteArray()
+        val extended = "<x:xmpmeta>incomplete extended packet</x:xmpmeta>".toByteArray()
+        val jpeg = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+            segment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray() + standard)
+            segment(0xE1, extendedSegment(guid, extended.size + 20, 0, extended))
+            write(byteArrayOf(0xFF.toByte(), 0xDA.toByte()))
+        }.toByteArray()
+
+        assertArrayEquals(standard, ImageMetadata.fromJpeg(jpeg.inputStream()).xmp)
+    }
+
+    @Test
     fun ignoresIncompleteIccProfile() {
         val jpeg = ByteArrayOutputStream().apply {
             write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
@@ -46,6 +82,14 @@ class ImageMetadataTest {
         assertEquals(1, EncoderThreadPolicy.recommended(8, 4))
         assertEquals(1, EncoderThreadPolicy.recommended(1, 0))
     }
+
+    private fun extendedSegment(guid: String, totalLength: Int, offset: Int, bytes: ByteArray): ByteArray =
+        "http://ns.adobe.com/xmp/extension/\u0000".toByteArray() +
+            guid.toByteArray(Charsets.US_ASCII) + u32(totalLength) + u32(offset) + bytes
+
+    private fun u32(value: Int): ByteArray = byteArrayOf(
+        (value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte(),
+    )
 
     private fun ByteArrayOutputStream.segment(marker: Int, payload: ByteArray) {
         write(0xFF)
