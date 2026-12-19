@@ -5,6 +5,7 @@ on:
     paths:
       - "app/src/main/cpp/**"
       - "scripts/build_native.sh"
+      - "scripts/test_f16_conversion.cpp"
       - "app/build.gradle.kts"
       - ".github/workflows/native-validation.yml"
   workflow_dispatch:
