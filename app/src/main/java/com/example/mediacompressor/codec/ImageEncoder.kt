@@ -41,7 +41,7 @@ class ImageEncoder(private val context: Context) {
         require(!metadata.hasHdrGainMap) {
             "This JPEG contains Ultra HDR gain-map metadata. The current pixel pipeline cannot preserve its HDR image, so conversion was stopped to avoid silently flattening it."
         }
-        val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC)
+        val bitmap = decode(src, forceSrgb = format == ImageFormat.HEIC, preserveSourceColor = format == ImageFormat.JXL)
         try {
             val hasAlpha = bitmap.hasAlpha()
             val p3 = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
@@ -61,10 +61,22 @@ class ImageEncoder(private val context: Context) {
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
-                    NativeCodecs.encodeJxl(
-                        bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
-                        metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
-                    )?.let { error(it) }
+                    if (bitmap.config == Bitmap.Config.RGBA_F16) {
+                        val isHdr = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
+                            bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                        require(!isHdr || metadata.iccProfile != null) {
+                            "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
+                        }
+                        NativeCodecs.encodeJxlF16(
+                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    } else {
+                        NativeCodecs.encodeJxl(
+                            bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    }
                 }
                 ImageFormat.HEIC -> encodeHeic(bitmap, out, Presets.heic(quality), metadata.exifTiff)
             }
@@ -81,7 +93,7 @@ class ImageEncoder(private val context: Context) {
         return EncoderThreadPolicy.recommended(Runtime.getRuntime().availableProcessors(), thermal)
     }
 
-    private fun decode(src: Uri, forceSrgb: Boolean): Bitmap {
+    private fun decode(src: Uri, forceSrgb: Boolean, preserveSourceColor: Boolean = false): Bitmap {
         val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
         val p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, src)) { decoder, info, _ ->
@@ -98,13 +110,17 @@ class ImageEncoder(private val context: Context) {
             val cs = info.colorSpace
             val hdrPq = ColorSpace.get(ColorSpace.Named.BT2020_PQ)
             val hdrHlg = ColorSpace.get(ColorSpace.Named.BT2020_HLG)
-            require(cs != hdrPq && cs != hdrHlg) {
-                "This image uses an HDR transfer function (PQ/HLG). HDR-preserving encoding is not implemented yet, so conversion was stopped rather than reducing it to SDR."
+            require(forceSrgb || preserveSourceColor || (cs != hdrPq && cs != hdrHlg)) {
+                "This image uses an HDR transfer function (PQ/HLG). Select JPEG XL for the high-precision path; AVIF HDR encoding is not available yet."
             }
             val keepNative = !forceSrgb && cs != null && (cs == srgb || cs == p3)
-            if (!keepNative) decoder.setTargetColorSpace(srgb) // only sRGB / Display P3 are tagged correctly in the output
+            if (preserveSourceColor && cs != null && Build.VERSION.SDK_INT >= 28) {
+                decoder.setTargetColorSpace(cs)
+            } else if (!keepNative) {
+                decoder.setTargetColorSpace(srgb)
+            }
         }
-        if (decoded.config == Bitmap.Config.ARGB_8888) return decoded
+        if (decoded.config == Bitmap.Config.ARGB_8888 || decoded.config == Bitmap.Config.RGBA_F16) return decoded
         return decoded.copy(Bitmap.Config.ARGB_8888, false).also { decoded.recycle() }
     }
 
