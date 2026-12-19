@@ -140,7 +140,7 @@ True tiled encoding is not a safe drop-in change for the current JNI API: AVIF a
 
 ### APK build policy
 
-The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. Lightweight checks can be added separately without invoking native-library compilation or APK assembly.
+The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. The separate `Unit tests` workflow runs `testDebugUnitTest` on pushes and pull requests; it does not assemble an APK. The `Build APK` workflow remains manual-only.
 
 
 ## Image quality, metadata and HDR preservation
