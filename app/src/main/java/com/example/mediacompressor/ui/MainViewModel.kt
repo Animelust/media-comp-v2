@@ -109,34 +109,48 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun start() {
-        if (_state.value.running || _state.value.jobs.none { it.status == JobStatus.QUEUED }) return
-        _state.update { it.copy(running = true) }
-        ContextCompat.startForegroundService(app, Intent(app, ProcessingService::class.java))
+        val queuedIds = _state.value.jobs.filter { it.status == JobStatus.QUEUED }.map { it.id }
+        if (_state.value.running || queuedIds.isEmpty()) return
 
+        // Start the foreground service before changing UI state. Android can reject this call
+        // (for example, because of a foreground-service restriction); leave the queue retryable.
+        try {
+            ContextCompat.startForegroundService(app, Intent(app, ProcessingService::class.java))
+        } catch (error: Exception) {
+            val reason = error.localizedMessage ?: error.javaClass.simpleName
+            _state.update { state ->
+                state.copy(jobs = state.jobs.map { job ->
+                    if (job.id in queuedIds && job.status == JobStatus.QUEUED) {
+                        job.copy(note = "Could not start foreground processing: $reason")
+                    } else job
+                })
+            }
+            return
+        }
+
+        _state.update { it.copy(running = true) }
         runJob = viewModelScope.launch {
             try {
-                val queuedIds = _state.value.jobs.filter { it.status == JobStatus.QUEUED }.map { it.id }
                 for (id in queuedIds) {
                     val job = _state.value.jobs.firstOrNull { it.id == id && it.status == JobStatus.QUEUED }
                         ?: continue
                     process(job)
                 }
             } finally {
-                app.stopService(Intent(app, ProcessingService::class.java))
-                _state.update { s ->
-                    s.copy(
+                runCatching { app.stopService(Intent(app, ProcessingService::class.java)) }
+                _state.update { state ->
+                    state.copy(
                         running = false,
-                        jobs = s.jobs.map {
-                            if (it.status == JobStatus.RUNNING || it.status == JobStatus.QUEUED) {
-                                it.copy(status = JobStatus.CANCELLED, note = "Cancelled")
-                            } else it
+                        jobs = state.jobs.map { job ->
+                            if (job.status == JobStatus.RUNNING || job.status == JobStatus.QUEUED) {
+                                job.copy(status = JobStatus.CANCELLED, note = "Cancelled")
+                            } else job
                         },
                     )
                 }
             }
         }
     }
-
     fun cancel() { runJob?.cancel() }
 
     fun openOutput(job: MediaJob) {
