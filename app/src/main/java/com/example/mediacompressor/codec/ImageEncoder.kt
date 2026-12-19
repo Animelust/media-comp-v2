@@ -77,29 +77,70 @@ class ImageEncoder(private val context: Context) {
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
                     val sourceColorSpace = bitmap.colorSpace
-                    val isHdr = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ) ||
-                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG) || signalledHdr
+                    val sourceIsPq = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+                    val sourceIsHlg = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
                     val hasExplicitProfile = metadata.iccProfile != null
                     val hasSupportedBuiltInProfile =
                         sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
                             sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
+
+                    // Prefer container CICP. If it is absent, infer only from Android's named,
+                    // built-in source spaces; never invent a profile for an unknown custom space.
+                    val inferredPrimaries = when {
+                        sourceIsPq || sourceIsHlg -> 9 // BT.2020 / BT.2100
+                        p3 -> 12 // Display P3, D65
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 1
+                        else -> 0
+                    }
+                    val inferredTransfer = when {
+                        sourceIsPq -> 16 // PQ
+                        sourceIsHlg -> 18 // HLG
+                        p3 || sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 13 // sRGB
+                        else -> 0
+                    }
+                    val cicpPrimaries = metadata.hdr.cicpPrimaries ?: inferredPrimaries
+                    val cicpTransfer = metadata.hdr.cicpTransfer ?: inferredTransfer
+                    val supportedPrimaries = cicpPrimaries == 1 || cicpPrimaries == 9 || cicpPrimaries == 12
+                    val supportedTransfer = cicpTransfer == 1 || cicpTransfer == 8 ||
+                        cicpTransfer == 13 || cicpTransfer == 16 || cicpTransfer == 17 || cicpTransfer == 18
+                    val hasSupportedCicp = supportedPrimaries && supportedTransfer
+
+                    // If Android has already exposed a known built-in RGB space, it is safe to
+                    // describe those decoded pixels with that built-in profile when container CICP
+                    // is absent or unsupported. Custom spaces still require ICC or supported CICP.
+                    val outputPrimaries = when {
+                        hasExplicitProfile -> 0
+                        hasSupportedCicp -> cicpPrimaries
+                        hasSupportedBuiltInProfile -> if (p3) 12 else 1
+                        else -> 0
+                    }
+                    val outputTransfer = when {
+                        hasExplicitProfile -> 0
+                        hasSupportedCicp -> cicpTransfer
+                        hasSupportedBuiltInProfile -> 13
+                        else -> 0
+                    }
+
                     require(!isHdr || bitmap.config == Bitmap.Config.RGBA_F16) {
                         "Android did not return a 16-bit float bitmap for this HDR source. Conversion stopped to avoid reducing precision."
                     }
-                    require(hasExplicitProfile || hasSupportedBuiltInProfile) {
-                        "The source colour space has no extractable ICC profile and is not a supported built-in sRGB/Display P3 space. Conversion stopped to avoid writing incorrect colour metadata."
+                    require(hasExplicitProfile || hasSupportedBuiltInProfile || hasSupportedCicp) {
+                        "The source colour space has no extractable ICC profile and no supported CICP description. Conversion stopped to avoid writing incorrect colour metadata."
                     }
                     if (bitmap.config == Bitmap.Config.RGBA_F16) {
-                        require(!isHdr || hasExplicitProfile) {
-                            "HDR source has no extractable ICC profile. The current decoder does not expose its container CICP metadata, so encoding would risk incorrect HDR colour. Conversion stopped."
+                        require(!isHdr || hasExplicitProfile || hasSupportedCicp) {
+                            "HDR source has neither an extractable ICC profile nor supported CICP primaries/transfer metadata. Conversion stopped."
                         }
                         NativeCodecs.encodeJxlF16(
                             bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                            outputPrimaries, outputTransfer,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
                         )?.let { error(it) }
                     } else {
                         NativeCodecs.encodeJxl(
                             bitmap, out.absolutePath, p.distance, p.effort, p.lossless, hasAlpha, p3,
+                            outputPrimaries, outputTransfer,
                             metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
                         )?.let { error(it) }
                     }
