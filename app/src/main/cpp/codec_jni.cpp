@@ -371,7 +371,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jint quality, jint speed, jboolean yuv444, jint depth, jboolean lossless,
         jboolean hasAlpha, jint colorPrimaries, jint transfer, jint matrixCoefficients,
-        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jboolean fullRange, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads,
+        jint maxCll, jint maxPall, jbyteArray jMdcv) {
     if (lossless) return Err(env, "The F16 AVIF path is currently 10/12-bit output, not mathematically lossless. Use JPEG XL for the F16 lossless path.");
     if (depth != 10 && depth != 12) return Err(env, "F16 AVIF output depth must be 10 or 12 bits.");
 
@@ -617,7 +618,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha, jboolean displayP3,
         jint cicpPrimaries, jint cicpTransfer,
-        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads,
+        jint maxCll, jbyteArray jMdcv) {
     LockedF16Bitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
