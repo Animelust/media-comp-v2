@@ -254,14 +254,13 @@ bool SetJxlHdrStaticMetadata(
         return false;
     }
     const std::vector<uint8_t> mdcv = ToVector(env, jMdcv);
-    float maxNits = 0.0f, minNits = 0.0f;
-    if (!ValidateMdcv(mdcv, &maxNits, &minNits)) {
+    float maxNits = 0.0f;
+    if (!ValidateMdcv(mdcv, &maxNits, nullptr)) {
         *error = "Mastering-display metadata is malformed or outside the standard coordinate/luminance ranges.";
         return false;
     }
     if (maxCll > 0) info->intensity_target = static_cast<float>(maxCll);
     else if (maxNits > 0.0f) info->intensity_target = maxNits;
-    if (!mdcv.empty()) info->min_nits = minNits;
     return true;
 }
 
