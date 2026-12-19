@@ -23,13 +23,16 @@ object MediaQueueScheduler {
             .addTag(TAG)
             .addTag("$TAG-$id")
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        val workManager = WorkManager.getInstance(context)
+        val existing = workManager.getWorkInfosByTag("$TAG-$id").get()
+        if (existing.any { !it.state.isFinished }) return
+        workManager.enqueueUniqueWork(
             UNIQUE_QUEUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request,
         )
     }
 
     fun cancel(context: Context, id: Long) {
-        WorkManager.getInstance(context).cancelAllWorkByTag("$TAG-$id")
+        WorkManager.getInstance(context).cancelAllWorkByTag("$TAG-$id").result.get()
     }
 
     const val TAG = "media-encoding"
