@@ -4,9 +4,7 @@ Re-encodes photos to **AVIF**, **JPEG XL** or **HEIC**, and videos to **H.265/HE
 near-lossless quality at a smaller size. Kotlin + Jetpack Compose UI, native C++ for the codecs that Android
 doesn't provide.
 
-> **Status: prototype under active validation.** Feature branches add a redesigned UI, queue handling improvements,
-> runtime encoder diagnostics, large-image memory guards and experimental metadata/HDR handling. The APK workflow is
-> manual-only; no successful full build or physical-device validation is claimed.
+> **Status: prototype under active validation.** Unit tests pass and CI has successfully built the pinned native codec libraries and compiled the Android JNI library. The APK has not yet been built or validated on a physical device. The APK workflow remains manual-only.
 
 ## Samsung Galaxy S25 Ultra target
 
@@ -66,15 +64,16 @@ Software AV1 on a phone is very slow.
 - Foreground service type is selected by Android version: `mediaProcessing` on Android 15+ and the declared `dataSync` fallback on older supported versions. Android can still enforce foreground-service time budgets.
 - Native AVIF/JXL encoder and parallel-runner allocations are checked before use; failures return actionable errors instead of dereferencing null allocations.
 - Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
-- The manual `Build APK` workflow runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs. It is not triggered by pushes or pull requests.
+- The manual `Build APK` workflow runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs. It is not triggered by pushes or pull requests. Separate pull-request workflows validate Kotlin unit tests and native JNI compilation without assembling an APK.
 
 The queue now uses Room plus WorkManager foreground workers. Queue records and conversion settings survive Activity recreation and process death; stale RUNNING records are recovered and queued work is rescheduled on app startup. Jobs are chained serially to limit simultaneous high-memory encodes. This is a first durable implementation, not exactly-once processing: a process death around output publication can still cause a repeated encode, and source URI access depends on persistable provider grants.
 
-## Validation still required
+## Validation status and remaining device checks
 
-- Run the GitHub Actions build on the current pull-request head and fix any compile/native-link errors it finds.
-- Install the generated debug APK on a Galaxy S25 Ultra and test AVIF, JPEG XL, HEIC, HEVC and AV1 independently.
-- Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata, cancellation and thermal throttling.
+- **Passed in CI:** 35 Kotlin/Android unit tests; pinned libaom, libavif and libjxl native dependency builds; Android JNI CMake compilation for arm64-v8a.
+- **Not yet done:** run the manual APK workflow and install the APK on a Galaxy S25 Ultra.
+- Test AVIF, JPEG XL, HEIC, HEVC and AV1 independently on-device.
+- Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata round-trip, cancellation, process death and thermal throttling.
 
 ## Safe rollback and versioning
 
@@ -97,18 +96,15 @@ Continue development on feature branches and merge through pull requests. Avoid 
 
 ## Unverified (check these first)
 
-- `scripts/build_native.sh`: library flags and the pinned tags (aom v3.12.1, libavif v1.3.0, libjxl v0.11.1) are
-  from memory and docs, not a run. The libavif-finds-libaom step and the highway/brotli static-lib names are the
-  likeliest to need edits.
-- `androidx.heifwriter:heifwriter:1.2.0` and `androidx.media3:*:1.11.1` exist, but I didn't confirm their `minSdk`
-  / `compileSdk` requirements against this project (minSdk 29, compileSdk 36). Bump AGP/compileSdk if Gradle complains.
+- `scripts/build_native.sh` has now completed successfully in CI with NDK r28c/API 29 for arm64-v8a, and the JNI CMake target has compiled. Re-run it after changing codec versions or native build flags.
+- AndroidX HEIFWriter and Media3 dependencies compile under this project's minSdk 29 / compileSdk 36 configuration; their hardware behaviour and output metadata still require physical-device validation.
 - EXIF in HEIC: passed to `HeifWriter.addExifData` as a TIFF-header-first payload. Check the output with an EXIF viewer.
 - Media3 only picks a bitrate; encoder behavior varies by chipset. Test your device.
 
 ## Known limitations
 
 - **Metadata:** JPEG/PNG/WebP readers extract supported EXIF, ICC and standard XMP. HEIF/AVIF EXIF/XMP item extraction requires a seekable file descriptor and a primary-image `cdsc` relationship; non-seekable providers fall back to the stream parser and do not extract those item payloads. AVIF/JXL writers accept EXIF/ICC/XMP; the current HEIC writer accepts EXIF only. MakerNote/GPS round-trip fidelity is not yet verified.
-- **Android 14+ Ultra HDR JPEGs and motion photos:** only the base SDR image is converted; gain map / video are dropped.
+- **Android 14+ Ultra HDR JPEGs and motion photos:** detected gain-map sources are rejected rather than flattened or silently dropping the auxiliary image. Motion-photo video preservation is not implemented.
 - **Color:** source CICP/ICC parsing is being expanded. Unsupported colour spaces are rejected where the encoder cannot describe them safely. HEIC output remains an SDR/sRGB platform path.
 - **Memory:** photos are decoded at full resolution (RGBA, 4 bytes/pixel); very large panoramas may run out of memory.
 - **Output location:** `Downloads/Compressed` (MediaStore's image collection rejects `image/jxl`).
@@ -140,7 +136,7 @@ True tiled encoding is not a safe drop-in change for the current JNI API: AVIF a
 
 ### APK build policy
 
-The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. The separate `Unit tests` workflow runs `testDebugUnitTest` on pushes and pull requests; it does not assemble an APK. The `Build APK` workflow remains manual-only.
+The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull requests no longer assemble APKs automatically. Start a build from GitHub Actions → Build APK → Run workflow when an installable artifact is needed. The separate `Unit tests` workflow runs `testDebugUnitTest` on pull requests and by manual dispatch; it does not assemble an APK. The `Native codec validation` workflow builds codec dependencies and compiles JNI without assembling an APK. The `Build APK` workflow remains manual-only.
 
 
 ## Image quality, metadata and HDR preservation
