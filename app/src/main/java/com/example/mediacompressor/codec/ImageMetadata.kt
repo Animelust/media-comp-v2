@@ -17,7 +17,9 @@ data class ImageMetadata(
     val xmp: ByteArray? = null,
 ) {
     val hasHdrGainMap: Boolean get() = xmp?.toString(Charsets.UTF_8)?.let {
-        it.contains("hdrgm:", ignoreCase = true) || it.contains("GainMap", ignoreCase = true)
+        it.contains("hdrgm:", ignoreCase = true) ||
+            it.contains("GainMap", ignoreCase = true) ||
+            it.contains("HasExtendedXMP", ignoreCase = true)
     } == true
 
     companion object {
