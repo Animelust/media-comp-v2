@@ -107,7 +107,7 @@ object UniversalMetadataReader {
             try { d.readFully(data) } catch (_: Exception) { warnings += "Truncated PNG chunk."; break }
             try { d.readInt() } catch (_: Exception) { warnings += "Missing PNG CRC."; break }
             when (String(type, Charsets.US_ASCII)) {
-                "eXIf" -> if (exif == null) exif = data
+                "eXIf" -> if (exif == null) exif = ExifUtil.withOrientationReset(data)
                 "iCCP" -> if (icc == null) {
                     val zero = data.indexOf(0)
                     if (zero >= 0 && zero + 2 <= data.size && data[zero + 1].toInt() == 0) {
@@ -170,7 +170,7 @@ object UniversalMetadataReader {
                 val bytes = ByteArray(size.toInt())
                 try { d.readFully(bytes) } catch (_: Exception) { warnings += "Truncated WebP metadata chunk."; break }
                 when (name) {
-                    "EXIF" -> if (exif == null) exif = if (bytes.startsWith(byteArrayOf(0x45,0x78,0x69,0x66,0,0))) bytes.copyOfRange(6, bytes.size) else bytes
+                    "EXIF" -> if (exif == null) exif = if (bytes.startsWith(byteArrayOf(0x45,0x78,0x69,0x66,0,0))) ExifUtil.withOrientationReset(bytes.copyOfRange(6, bytes.size)) else ExifUtil.withOrientationReset(bytes)
                     "ICCP" -> if (icc == null) icc = bytes
                     "XMP " -> if (xmp == null) xmp = bytes
                 }
