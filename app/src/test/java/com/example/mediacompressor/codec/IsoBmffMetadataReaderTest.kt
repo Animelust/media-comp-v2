@@ -13,7 +13,7 @@ class IsoBmffMetadataReaderTest {
         val ipco = box("ipco", colrNclx + colrIcc + auxc)
         val pitm = box("pitm", byteArrayOf(0, 0, 0, 0, 0, 1))
         // ipma v0/flags0, one item (id 1), one association (property index 1).
-        val ipma = box("ipma", byteArrayOf(0,0,0,0, 0,0,0,1, 0,1, 1,1))
+        val ipma = box("ipma", byteArrayOf(0,0,0,0, 0,0,0,1, 0,1, 2,1,2))
         val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma)
         val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
         val file = ftyp + meta
