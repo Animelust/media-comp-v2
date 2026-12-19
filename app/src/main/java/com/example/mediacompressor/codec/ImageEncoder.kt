@@ -49,7 +49,7 @@ class ImageEncoder(private val context: Context) {
         val hasCicp = metadata.hdr.cicpPrimaries != null || metadata.hdr.cicpTransfer != null
         val preserveSourceColor = format == ImageFormat.JXL || format == ImageFormat.AVIF || metadata.iccProfile != null
         val requireSourceColor = metadata.iccProfile != null ||
-            (format == ImageFormat.AVIF && (hasCicp || signalledHdr))
+            ((format == ImageFormat.AVIF || format == ImageFormat.JXL) && (hasCicp || signalledHdr))
         val bitmap = decode(
             src,
             forceSrgb = format == ImageFormat.HEIC,
