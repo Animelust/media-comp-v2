@@ -37,13 +37,15 @@ object NativeCodecs {
         lossless: Boolean,
         hasAlpha: Boolean,
         displayP3: Boolean,
+        cicpPrimaries: Int,
+        cicpTransfer: Int,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
         threads: Int,
     ): String?
 
-    /** High-precision JPEG XL path. Bitmap must be RGBA_F16 with IEEE half-float channels. */
+    /** High-precision JPEG XL path. Bitmap must be RGBA_F16; CICP primaries/transfer describe RGB samples when ICC is absent. */
     external fun encodeJxlF16(
         bitmap: Bitmap,
         outPath: String,
@@ -52,6 +54,8 @@ object NativeCodecs {
         lossless: Boolean,
         hasAlpha: Boolean,
         displayP3: Boolean,
+        cicpPrimaries: Int,
+        cicpTransfer: Int,
         exif: ByteArray?,
         icc: ByteArray?,
         xmp: ByteArray?,
