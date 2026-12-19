@@ -88,4 +88,30 @@ class IsoBmffSeekableMetadataReaderTest {
             Files.deleteIfExists(file)
         }
     }
+    @Test fun extractsXmpFromIdatUsingConstructionMethodOne() {
+        val xmp = "<xmp>idat</xmp>".toByteArray()
+        fun u16(v: Int) = byteArrayOf((v ushr 8).toByte(), v.toByte())
+        fun u32(v: Long) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+        fun box(type: String, data: ByteArray) = u32((data.size + 8).toLong()) + type.toByteArray() + data
+        val pitm = box("pitm", byteArrayOf(0,0,0,0) + u16(1))
+        val infe = box("infe", byteArrayOf(2,0,0,0) + u16(2) + byteArrayOf(0,0) +
+            "mime".toByteArray() + byteArrayOf(0) + "application/rdf+xml".toByteArray() + byteArrayOf(0))
+        val iinf = box("iinf", byteArrayOf(0,0,0,0) + u16(1) + infe)
+        val iloc = box("iloc", byteArrayOf(1,0,0,0,0x44,0x40) + u16(1) +
+            u16(2) + u16(1) + u16(0) + u32(0) + u16(1) + u32(0) + u32(xmp.size.toLong()))
+        val iref = box("iref", byteArrayOf(0,0,0,0) + box("cdsc", u16(2) + u16(1) + u16(1)))
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + iinf + iloc + iref + box("idat", xmp))
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val file = Files.createTempFile("avif-idat", ".avif")
+        try {
+            Files.write(file, ftyp + meta)
+            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+                val result = UniversalMetadataReader.readSeekable(SeekableImageSource(channel))
+                assertArrayEquals(xmp, result.xmp)
+            }
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
 }
