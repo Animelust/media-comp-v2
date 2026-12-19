@@ -34,7 +34,7 @@ class IsoBmffItemExtentResolverTest {
             mdatPayloads = listOf(IsoBmffItemExtentResolver.Range(8, 20)),
             idatPayload = null,
         )
-        assertArrayEquals("89a klm".replace(" ", "").toByteArray(), result)
+        assertArrayEquals("89aklmn".toByteArray(), result)
     }
 
     @Test fun resolvesIdatRelativeExtent() = withSource { source ->
