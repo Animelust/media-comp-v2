@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <avif/avif.h>
+#include <jxl/color_encoding.h>
 #include <jxl/encode.h>
 #include <jxl/resizable_parallel_runner.h>
 #include <jxl/resizable_parallel_runner_cxx.h>
@@ -55,6 +56,31 @@ std::string ToStd(JNIEnv* env, jstring s) {
     std::string r(c ? c : "");
     if (c) env->ReleaseStringUTFChars(s, c);
     return r;
+}
+
+bool SetJxlColorEncodingFromCicp(
+        JxlColorEncoding* color, jint cicpPrimaries, jint cicpTransfer, jboolean displayP3) {
+    const jint primaries = cicpPrimaries != 0 ? cicpPrimaries : (displayP3 ? 12 : 1);
+    const jint transfer = cicpTransfer != 0 ? cicpTransfer : 13;
+    JxlColorEncodingSetToSRGB(color, JXL_FALSE);
+    color->color_space = JXL_COLOR_SPACE_RGB;
+    color->white_point = JXL_WHITE_POINT_D65;
+    switch (primaries) {
+        case 1: color->primaries = JXL_PRIMARIES_SRGB; break;
+        case 9: color->primaries = JXL_PRIMARIES_2100; break;
+        case 12: color->primaries = JXL_PRIMARIES_P3; break;
+        default: return false;
+    }
+    switch (transfer) {
+        case 1: color->transfer_function = JXL_TRANSFER_FUNCTION_709; break;
+        case 8: color->transfer_function = JXL_TRANSFER_FUNCTION_LINEAR; break;
+        case 13: color->transfer_function = JXL_TRANSFER_FUNCTION_SRGB; break;
+        case 16: color->transfer_function = JXL_TRANSFER_FUNCTION_PQ; break;
+        case 17: color->transfer_function = JXL_TRANSFER_FUNCTION_DCI; break;
+        case 18: color->transfer_function = JXL_TRANSFER_FUNCTION_HLG; break;
+        default: return false;
+    }
+    return true;
 }
 
 // RAII lock for an Android Bitmap's pixels.
@@ -238,7 +264,8 @@ JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha,
-        jboolean displayP3, jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
+        jboolean displayP3, jint cicpPrimaries, jint cicpTransfer,
+        jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     LockedBitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
 
@@ -307,14 +334,13 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     if (JxlEncoderSetBasicInfo(enc, &info) != JXL_ENC_SUCCESS) return fail("SetBasicInfo failed");
 
     JxlColorEncoding color;
-    JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
-    if (displayP3) {
-        color.primaries = JXL_PRIMARIES_P3;
-        color.white_point = JXL_WHITE_POINT_D65;
-    }
     if (!icc.empty()) {
         if (JxlEncoderSetICCProfile(enc, icc.data(), icc.size()) != JXL_ENC_SUCCESS) return fail("SetICCProfile failed");
-    } else if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
+    } else {
+        if (!SetJxlColorEncodingFromCicp(&color, cicpPrimaries, cicpTransfer, displayP3))
+            return fail("unsupported CICP primaries/transfer without an ICC profile");
+        if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS) return fail("SetColorEncoding failed");
+    }
 
     JxlEncoderFrameSettings* fs = JxlEncoderFrameSettingsCreate(enc, nullptr);
     if (!fs) return fail("FrameSettingsCreate failed");
@@ -357,6 +383,7 @@ JNIEXPORT jstring JNICALL
 Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
         JNIEnv* env, jobject /*thiz*/, jobject bitmap, jstring jOutPath,
         jfloat distance, jint effort, jboolean lossless, jboolean hasAlpha, jboolean displayP3,
+        jint cicpPrimaries, jint cicpTransfer,
         jbyteArray jExif, jbyteArray jIcc, jbyteArray jXmp, jint threads) {
     LockedF16Bitmap bm(env, bitmap);
     if (!bm.ok) return Err(env, bm.error);
@@ -433,11 +460,8 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
             return fail("SetICCProfile failed");
     } else {
         JxlColorEncoding color;
-        JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
-        if (displayP3) {
-            color.primaries = JXL_PRIMARIES_P3;
-            color.white_point = JXL_WHITE_POINT_D65;
-        }
+        if (!SetJxlColorEncodingFromCicp(&color, cicpPrimaries, cicpTransfer, displayP3))
+            return fail("unsupported CICP primaries/transfer without an ICC profile");
         if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS)
             return fail("SetColorEncoding failed");
     }
