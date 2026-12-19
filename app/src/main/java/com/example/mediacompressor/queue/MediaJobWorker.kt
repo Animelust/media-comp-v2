@@ -21,6 +21,7 @@ import com.example.mediacompressor.codec.VideoCodec
 import com.example.mediacompressor.codec.VideoEncoder
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -110,12 +111,12 @@ class MediaJobWorker(
             val safeBase = sanitizeFileBaseName(job.name.substringBeforeLast('.', job.name))
             val savedName = "${safeBase}_${suffix}.$ext"
             val bytes = actualOutput.length()
-            val uri = withContext(Dispatchers.IO) {
+            val uri = withContext(NonCancellable + Dispatchers.IO) {
                 MediaSaver.saveToDownloads(applicationContext, actualOutput, savedName, mime)
             }
             publishedUri = uri
 
-            val note = if (job.inputBytes > 0 && bytes >= job.inputBytes) {
+            val note = if (job.inputBytes > 0 && bytes > job.inputBytes) {
                 "Output is larger than the original. Keep the original."
             } else "Saved to Downloads/Compressed"
 
