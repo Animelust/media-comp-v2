@@ -68,7 +68,7 @@ Software AV1 on a phone is very slow.
 - Video bitrate calculation is isolated as a pure policy and rejects unreadable dimensions. Regression tests cover bitrate ceilings, low-bitrate sources, preset ordering and malformed/endianness-sensitive EXIF.
 - CI runs `testDebugUnitTest` before assembling the APK and scopes the native-library cache to its NDK/API build inputs.
 
-The foreground service is **not yet a durable job scheduler**. The current queue is still owned by the screen's ViewModel and can be interrupted if Android kills the app process. The next architectural step is a persisted job database plus WorkManager/foreground Worker, with restart-safe job state and retry semantics. This is intentionally not described as solved.
+The queue now uses Room plus WorkManager foreground workers. Queue records and conversion settings survive Activity recreation and process death; stale RUNNING records are recovered and queued work is rescheduled on app startup. Jobs are chained serially to limit simultaneous high-memory encodes. This is a first durable implementation, not exactly-once processing: a process death around output publication can still cause a repeated encode, and source URI access depends on persistable provider grants.
 
 ## Validation still required
 
