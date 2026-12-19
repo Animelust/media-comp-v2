@@ -63,7 +63,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun addMedia(uris: List<Uri>) {
         val added = uris.mapNotNull { uri ->
-            val mime = app.contentResolver.getType(uri).orEmpty()
+            // Photo Picker grants can be temporary. Persist each grant so queued work remains
+            // readable after the picker activity returns or the process is recreated.
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val mime = runCatching { app.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
             val isVideo = mime.startsWith("video/")
             val isImage = mime.startsWith("image/")
             if (!isVideo && !isImage) return@mapNotNull null
