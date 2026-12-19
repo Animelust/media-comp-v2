@@ -72,7 +72,7 @@ class UniversalMetadataReaderTest {
         write(byteArrayOf((crc ushr 24).toByte(), (crc ushr 16).toByte(), (crc ushr 8).toByte(), crc.toByte()))
     }
     private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray) {
-        write(le32(data.size)); write(type.toByteArray()); write(data)
+        write(type.toByteArray()); write(le32(data.size)); write(data)
         if ((data.size and 1) != 0) write(0)
     }
     private fun ByteArrayOutputStream.chunk(type: String, data: ByteArray, unused: Unit = Unit) = chunk(type, data)
