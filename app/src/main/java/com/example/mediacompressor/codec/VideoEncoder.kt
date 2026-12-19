@@ -78,6 +78,23 @@ object VideoProbe {
     }
 }
 
+/** Pure bitrate policy so its bounds can be covered by local unit tests. */
+internal object VideoBitratePolicy {
+    fun targetBitrate(info: VideoInfo, quality: Quality): Int {
+        require(info.width > 0 && info.height > 0) { "Video dimensions could not be read." }
+        val fps = info.fps.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 30.0
+        val pixelsPerSecond = info.width.toDouble() * info.height.toDouble() * fps
+        val requested = (pixelsPerSecond * Presets.videoBitsPerPixel(quality))
+            .coerceIn(1.0, Int.MAX_VALUE.toDouble()).toLong()
+        // Never raise a known low source bitrate: that increases file size without restoring detail.
+        val bounded = if (info.bitrate > 0L) {
+            min(max(requested, 128_000L), info.bitrate)
+        } else {
+            max(requested, 1_000_000L)
+        }
+        return bounded.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+}
 /** Chooses an engine per codec and runs the transcode. */
 class VideoEncoder(private val context: Context) {
 
@@ -108,17 +125,8 @@ class VideoEncoder(private val context: Context) {
         transcodeWithMediaCodec(src, codec.mime, targetBitrate(info, quality), out, onProgress)
     }
 
-    /** bits/pixel/frame target, never above the source's own bitrate (don't inflate files). */
-    private fun targetBitrate(info: VideoInfo, quality: Quality): Int {
-        val pixelsPerSecond = info.width.toDouble() * info.height * info.fps
-        val requested = (pixelsPerSecond * Presets.videoBitsPerPixel(quality)).toLong()
-        // Never raise a known low source bitrate: doing so increases size without restoring detail.
-        val minimum = 128_000L
-        val bounded = if (info.bitrate > 0) min(max(requested, minimum), info.bitrate)
-            else max(requested, 1_000_000L)
-        return bounded.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    }
-
+    private fun targetBitrate(info: VideoInfo, quality: Quality): Int =
+        VideoBitratePolicy.targetBitrate(info, quality)
     private suspend fun transcodeWithMediaCodec(
         src: Uri,
         mime: String,
