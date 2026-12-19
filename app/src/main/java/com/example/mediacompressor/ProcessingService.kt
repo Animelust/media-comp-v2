@@ -29,9 +29,16 @@ class ProcessingService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    /** Android 15+ callback for the platform's foreground-service time budget. */
+    override fun onTimeout(startId: Int, foregroundServiceType: Int) {
+        onProcessingTimeout?.invoke()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
 
-    private companion object {
+    override fun onBind(intent: Intent?): IBinder? = null
+    companion object {
+        @Volatile var onProcessingTimeout: (() -> Unit)? = null
         const val CHANNEL_ID = "compression"
         const val NOTIFICATION_ID = 1
     }
