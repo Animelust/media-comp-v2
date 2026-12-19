@@ -336,6 +336,12 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvif(
     if (!icc.empty()) avifImageSetProfileICC(image, icc.data(), icc.size());
     if (!xmp.empty()) avifImageSetMetadataXMP(image, xmp.data(), xmp.size());
 
+    std::string hdrMetadataError;
+    if (!SetAvifHdrStaticMetadata(env, image, maxCll, maxPall, jMdcv, &hdrMetadataError)) {
+        avifImageDestroy(image);
+        return Err(env, hdrMetadataError);
+    }
+
     avifEncoder* enc = avifEncoderCreate();
     if (!enc) {
         avifImageDestroy(image);
@@ -450,6 +456,12 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeAvifF16(
     if (!icc.empty()) avifImageSetProfileICC(image, icc.data(), icc.size());
     if (!xmp.empty()) avifImageSetMetadataXMP(image, xmp.data(), xmp.size());
 
+    std::string hdrMetadataError;
+    if (!SetAvifHdrStaticMetadata(env, image, maxCll, maxPall, jMdcv, &hdrMetadataError)) {
+        avifImageDestroy(image);
+        return Err(env, hdrMetadataError);
+    }
+
     avifEncoder* enc = avifEncoderCreate();
     if (!enc) {
         avifImageDestroy(image);
@@ -545,6 +557,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxl(
     info.exponent_bits_per_sample = 0;
     info.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
     info.num_color_channels = 3;
+    std::string hdrMetadataError;
+    if (!SetJxlHdrStaticMetadata(&info, maxCll, jMdcv, env, &hdrMetadataError))
+        return fail(hdrMetadataError.c_str());
     if (hasAlpha) {
         info.num_extra_channels = 1;
         info.alpha_bits = 8;
@@ -667,6 +682,9 @@ Java_com_example_mediacompressor_codec_NativeCodecs_encodeJxlF16(
     // let libjxl use its internal coding space for distance-based compression.
     basic.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
     basic.num_color_channels = 3;
+    std::string hdrMetadataError;
+    if (!SetJxlHdrStaticMetadata(&basic, maxCll, jMdcv, env, &hdrMetadataError))
+        return fail(hdrMetadataError.c_str());
     if (hasAlpha) {
         basic.num_extra_channels = 1;
         basic.alpha_bits = 16;
