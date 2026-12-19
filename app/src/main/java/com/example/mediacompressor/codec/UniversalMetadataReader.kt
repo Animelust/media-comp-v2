@@ -223,7 +223,8 @@ object UniversalMetadataReader {
     private fun hasGainMapXmp(xmp: ByteArray?): Boolean {
         val packet = xmp?.toString(Charsets.UTF_8) ?: return false
         return packet.contains("hdrgm:", ignoreCase = true) ||
-            packet.contains("GainMap", ignoreCase = true)
+            packet.contains("GainMap", ignoreCase = true) ||
+            packet.contains("HasExtendedXMP", ignoreCase = true)
     }
 
     private fun skipFully(input: InputStream, length: Long): Boolean {
