@@ -67,8 +67,8 @@ class IsoBmffItemExtentResolverTest {
         }
     }
 
-    @Test fun rejectsExternalReferencesZeroLengthAndNonzeroExtentIndex() = withSource { source ->
-        val mdat = listOf(IsoBmffItemExtentResolver.Range(0, source.size))
+    @Test fun rejectsExternalReferencesFullFileExtentOutsideMdatAndNonzeroExtentIndex() = withSource { source ->
+        val mdat = listOf(IsoBmffItemExtentResolver.Range(8, 10))
         fun rejected(location: IsoBmffItemExtentResolver.Location) {
             try {
                 IsoBmffItemExtentResolver.extract(source, location, mdat, null)
