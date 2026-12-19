@@ -105,7 +105,7 @@ Continue development on feature branches and merge through pull requests. Avoid 
 
 - **Metadata:** JPEG/PNG/WebP readers extract supported EXIF, ICC and standard XMP. HEIF/AVIF EXIF/XMP item extraction requires a seekable file descriptor and a primary-image `cdsc` relationship; non-seekable providers fall back to the stream parser and do not extract those item payloads. AVIF/JXL writers accept EXIF/ICC/XMP; the current HEIC writer accepts EXIF only. MakerNote/GPS round-trip fidelity is not yet verified.
 - **Android 14+ Ultra HDR JPEGs and motion photos:** detected gain-map sources are rejected rather than flattened or silently dropping the auxiliary image. Motion-photo video preservation is not implemented.
-- **Color:** source CICP/ICC parsing is being expanded. Unsupported colour spaces are rejected where the encoder cannot describe them safely. HEIC output remains an SDR/sRGB platform path.
+- **Color/HDR:** JPEG XL can describe supported CICP primaries and transfer functions, including BT.2020 PQ/HLG, when Android returns a matching RGBA_F16 source. Profileless HDR is restricted to matching BT.2020 PQ/HLG decoder spaces; otherwise an ICC profile is required. AVIF/HEIC HDR output is not implemented. Mastering-display and content-light metadata are not yet propagated.
 - **Memory:** photos are decoded at full resolution (RGBA, 4 bytes/pixel); very large panoramas may run out of memory.
 - **Output location:** `Downloads/Compressed` (MediaStore's image collection rejects `image/jxl`).
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
@@ -144,6 +144,7 @@ The `Build APK` workflow is manual-only (`workflow_dispatch`). Commits and pull 
 The quality/metadata work is being introduced conservatively:
 
 - AVIF and JPEG XL native entry points accept the original JPEG EXIF TIFF payload, complete assembled ICC profile, and standard XMP packet. JPEG XL also retains the existing reversible JPEG-to-JXL path, which stores the JPEG reconstruction data.
+- JPEG XL can encode supported CICP RGB primaries/transfer metadata directly when no ICC profile is present. The F16 path accepts PQ/HLG only when Android supplies the matching BT.2020 PQ/HLG colour space; mastering-display/content-light metadata remains unimplemented.
 - EXIF orientation is reset only because Android's decoder applies the orientation to the pixel buffer. Other EXIF fields are retained.
 - JPEG ICC APP2 chunks are reassembled in sequence order. The metadata reader parses only header segments and does not buffer the compressed image stream.
 - Encoder thread count is capped to leave CPU capacity for Android and is reduced when Android reports moderate, severe, or critical thermal status. It does not attempt to force the phone beyond its thermal limits.
