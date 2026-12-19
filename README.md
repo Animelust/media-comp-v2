@@ -22,7 +22,7 @@ use a lower-resolution source until a streaming/tiled pipeline is implemented.
 
 | Output | Engine | Notes |
 |---|---|---|
-| AVIF | libavif + libaom, built from source (native) | 4:4:4, 10-bit, quality 90 by default. Archive preset is mathematically lossless. |
+| AVIF | libavif + libaom, built from source (native) | 4:4:4, 10-bit, quality 90 by default. Supports an F16-to-10/12-bit path for supported HDR sources; that path is lossy and rejects out-of-range samples rather than clipping. Archive preset is mathematically lossless for the 8-bit path. |
 | JPEG XL | libjxl, built from source (native) | Distance 0.5 by default. JPEG inputs can use **reversible recompression**: smaller file, original JPEG recoverable bit-for-bit. |
 | HEIC | `androidx.heifwriter` (platform HEVC encoder) | Hardware encoder: fast, but never bit-exact and sRGB only. Chosen over x265 to avoid GPL. |
 | H.265 / HEVC | Media3 Transformer (MediaCodec) | Bitrate target = pixels × fps × bits-per-pixel, capped at the source bitrate. Audio passed through. |
@@ -105,8 +105,8 @@ Continue development on feature branches and merge through pull requests. Avoid 
 
 - **Metadata:** JPEG/PNG/WebP readers extract supported EXIF, ICC and standard XMP. HEIF/AVIF EXIF/XMP item extraction requires a seekable file descriptor and a primary-image `cdsc` relationship; non-seekable providers fall back to the stream parser and do not extract those item payloads. AVIF/JXL writers accept EXIF/ICC/XMP; the current HEIC writer accepts EXIF only. MakerNote/GPS round-trip fidelity is not yet verified.
 - **Android 14+ Ultra HDR JPEGs and motion photos:** detected gain-map sources are rejected rather than flattened or silently dropping the auxiliary image. Motion-photo video preservation is not implemented.
-- **Color/HDR:** JPEG XL can describe supported CICP primaries and transfer functions, including BT.2020 PQ/HLG, when Android returns a matching RGBA_F16 source. Profileless HDR is restricted to matching BT.2020 PQ/HLG decoder spaces; otherwise an ICC profile is required. AVIF/HEIC HDR output is not implemented. Mastering-display and content-light metadata are not yet propagated.
-- **Memory:** photos are decoded at full resolution (RGBA, 4 bytes/pixel); very large panoramas may run out of memory.
+- **Color/HDR:** JPEG XL and AVIF have guarded F16 paths for supported BT.2020 PQ/HLG sources. AVIF converts normalized binary16 samples to 16-bit integer RGB before libavif's 10/12-bit YUV conversion; non-finite or out-of-range samples are rejected. Profileless HDR requires matching Android BT.2020 PQ/HLG colour spaces and CICP signalling; otherwise an ICC profile is required. HEIC remains an SDR platform path. Mastering-display and content-light metadata are not yet propagated.
+- **Memory:** photos are decoded at full resolution. The admission guard reserves more working memory for F16 and wide-gamut paths (24 estimated bytes per pixel versus 16 for the standard path); very large panoramas may still be rejected or exceed actual codec needs.
 - **Output location:** `Downloads/Compressed` (MediaStore's image collection rejects `image/jxl`).
 - **Google Photos / camera originals** may have location stripped by the system photo picker.
 - **Licensing:** libaom, libavif, libjxl are BSD-style; HeifWriter and Media3 are Apache-2.0. No GPL code is bundled.
