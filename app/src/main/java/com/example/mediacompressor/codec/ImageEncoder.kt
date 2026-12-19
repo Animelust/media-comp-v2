@@ -43,36 +43,111 @@ class ImageEncoder(private val context: Context) {
             "This source contains HDR gain-map metadata. The current pixel pipeline cannot preserve the auxiliary image, so conversion was stopped to avoid silently flattening it."
         }
         val signalledHdr = metadata.hdr.cicpTransfer == 16 || metadata.hdr.cicpTransfer == 18
-        require(!signalledHdr || format == ImageFormat.JXL) {
-            "The source container signals PQ/HLG HDR. AVIF/HEIC HDR output is not implemented yet; choose JPEG XL or retain the original."
+        require(!signalledHdr || format == ImageFormat.JXL || format == ImageFormat.AVIF) {
+            "The source container signals PQ/HLG HDR. HEIC HDR output is not implemented; choose AVIF/JPEG XL or retain the original."
         }
-        val preserveSourceColor = format == ImageFormat.JXL || metadata.iccProfile != null
+        val hasCicp = metadata.hdr.cicpPrimaries != null || metadata.hdr.cicpTransfer != null
+        val preserveSourceColor = format == ImageFormat.JXL || format == ImageFormat.AVIF || metadata.iccProfile != null
+        val requireSourceColor = metadata.iccProfile != null ||
+            (format == ImageFormat.AVIF && (hasCicp || signalledHdr))
         val bitmap = decode(
             src,
             forceSrgb = format == ImageFormat.HEIC,
             preserveSourceColor = preserveSourceColor,
-            requireSourceColor = metadata.iccProfile != null,
-            allowHdr = format == ImageFormat.JXL,
+            requireSourceColor = requireSourceColor,
+            allowHdr = format == ImageFormat.JXL || format == ImageFormat.AVIF,
         )
         try {
-            require(format != ImageFormat.AVIF || bitmap.config == Bitmap.Config.ARGB_8888) {
-                "The current AVIF JNI path accepts 8-bit RGBA pixels only. High-bit-depth AVIF frame submission is not implemented; choose JPEG XL for supported F16 sources or keep the original."
+            require(format != ImageFormat.AVIF ||
+                bitmap.config == Bitmap.Config.ARGB_8888 || bitmap.config == Bitmap.Config.RGBA_F16) {
+                "AVIF accepts 8-bit RGBA or 16-bit float RGBA input. The decoded bitmap format is unsupported."
             }
             val hasAlpha = bitmap.hasAlpha()
             val p3 = bitmap.colorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
             when (format) {
                 ImageFormat.AVIF -> {
                     val p = Presets.avif(quality)
-                    NativeCodecs.encodeAvif(
-                        bitmap, out.absolutePath, p.quality, p.speed, p.yuv444, p.depth, p.lossless,
-                        hasAlpha,
-                        /* CICP primaries */ if (p3) 12 else 1,
-                        /* CICP transfer: sRGB curve */ 13,
-                        metadata.exifTiff,
-                        metadata.iccProfile,
-                        metadata.xmp,
-                        encoderThreads(),
-                    )?.let { error(it) }
+                    val sourceColorSpace = bitmap.colorSpace
+                    val sourceIsPq = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
+                    val sourceIsHlg = sourceColorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG)
+                    val isHdr = sourceIsPq || sourceIsHlg || signalledHdr
+                    val hasExplicitProfile = metadata.iccProfile != null
+                    val hasSupportedBuiltInProfile =
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) ||
+                            sourceColorSpace == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
+                    val inferredPrimaries = when {
+                        sourceIsPq || sourceIsHlg -> 9
+                        p3 -> 12
+                        sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 1
+                        else -> 0
+                    }
+                    val inferredTransfer = when {
+                        sourceIsPq -> 16
+                        sourceIsHlg -> 18
+                        p3 || sourceColorSpace == ColorSpace.get(ColorSpace.Named.SRGB) -> 13
+                        else -> 0
+                    }
+                    val cicpPrimaries = metadata.hdr.cicpPrimaries ?: inferredPrimaries
+                    val cicpTransfer = metadata.hdr.cicpTransfer ?: inferredTransfer
+                    val supportedPrimaries = cicpPrimaries == 1 || cicpPrimaries == 9 || cicpPrimaries == 12
+                    val supportedTransfer = cicpTransfer == 1 || cicpTransfer == 8 ||
+                        cicpTransfer == 13 || cicpTransfer == 16 || cicpTransfer == 17 || cicpTransfer == 18
+                    val hasSupportedCicp = supportedPrimaries && supportedTransfer
+                    val outputPrimaries = when {
+                        hasSupportedCicp -> cicpPrimaries
+                        hasSupportedBuiltInProfile -> if (p3) 12 else 1
+                        hasExplicitProfile -> 2 // unspecified; the ICC profile is authoritative
+                        else -> 0
+                    }
+                    val outputTransfer = when {
+                        hasSupportedCicp -> cicpTransfer
+                        hasSupportedBuiltInProfile -> 13
+                        hasExplicitProfile -> 2
+                        else -> 0
+                    }
+                    val outputMatrix = when {
+                        p.lossless -> 0 // identity matrix for the lossless RGB transform
+                        outputPrimaries == 9 -> 9 // BT.2020 non-constant luminance
+                        metadata.hdr.cicpMatrix == 1 -> 1
+                        metadata.hdr.cicpMatrix == 9 -> 9
+                        else -> 1
+                    }
+                    val fullRange = metadata.hdr.fullRange ?: true
+
+                    require(hasExplicitProfile || hasSupportedBuiltInProfile || hasSupportedCicp) {
+                        "The source colour space has no extractable ICC profile and no supported CICP description. AVIF conversion stopped to avoid writing incorrect colour metadata."
+                    }
+                    if (isHdr && !hasExplicitProfile) {
+                        require(
+                            (sourceIsPq && cicpPrimaries == 9 && cicpTransfer == 16) ||
+                                (sourceIsHlg && cicpPrimaries == 9 && cicpTransfer == 18)
+                        ) {
+                            "Without an ICC profile, HDR AVIF requires Android's matching BT.2020 PQ/HLG F16 colour space and CICP signalling."
+                        }
+                    }
+
+                    if (bitmap.config == Bitmap.Config.RGBA_F16) {
+                        require(!p.lossless) {
+                            "The F16 AVIF path converts to 10/12-bit AV1 and is not mathematically lossless. Use JPEG XL for F16 lossless output."
+                        }
+                        require(!isHdr || hasExplicitProfile || hasSupportedCicp) {
+                            "HDR AVIF requires an ICC profile or supported CICP primaries/transfer metadata."
+                        }
+                        NativeCodecs.encodeAvifF16(
+                            bitmap, out.absolutePath, p.quality, p.speed, p.yuv444, p.depth, p.lossless,
+                            hasAlpha, outputPrimaries, outputTransfer, outputMatrix, fullRange,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    } else {
+                        require(!isHdr) {
+                            "Android did not return a 16-bit float bitmap for this HDR source. AVIF conversion stopped to avoid reducing precision."
+                        }
+                        NativeCodecs.encodeAvif(
+                            bitmap, out.absolutePath, p.quality, p.speed, p.yuv444, p.depth, p.lossless,
+                            hasAlpha, outputPrimaries, outputTransfer, outputMatrix, fullRange,
+                            metadata.exifTiff, metadata.iccProfile, metadata.xmp, encoderThreads(),
+                        )?.let { error(it) }
+                    }
                 }
                 ImageFormat.JXL -> {
                     val p = Presets.jxl(quality)
