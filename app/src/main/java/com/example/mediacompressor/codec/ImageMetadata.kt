@@ -100,7 +100,8 @@ data class ImageMetadata(
             val extendedGuid = xmp?.toString(Charsets.UTF_8)
                 ?.let { EXTENDED_XMP_GUID.find(it)?.groupValues?.get(1)?.uppercase() }
             val completeExtendedXmp = extendedGuid?.let { guid -> extendedXmp[guid]?.assemble(guid) }
-            return ImageMetadata(exif, icc, completeExtendedXmp ?: xmp)
+            val mergedXmp = completeExtendedXmp?.let { XmpPacketMerger.merge(xmp, it) }
+            return ImageMetadata(exif, icc, mergedXmp ?: xmp)
         }
 
         private const val MAX_EXTENDED_XMP_BYTES = 16 * 1024 * 1024
