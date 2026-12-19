@@ -66,7 +66,7 @@ class MediaJobWorker(
         if (dao.claimQueued(id) != 1) return Result.success()
         val job = dao.get(id) ?: return Result.success()
 
-        val output = File(applicationContext.cacheDir, "out_$id.tmp")
+        var encodedOutput: File? = null
         var publishedUri: Uri? = null
         return try {
             setForeground(getForegroundInfo())
@@ -82,6 +82,7 @@ class MediaJobWorker(
             val ext = if (job.isVideo) "mp4" else imageFormat.ext
             val mime = if (job.isVideo) "video/mp4" else imageFormat.mime
             val actualOutput = File(applicationContext.cacheDir, "out_$id.$ext")
+            encodedOutput = actualOutput
 
             if (job.isVideo) {
                 VideoEncoder(applicationContext).encode(source, videoCodec, quality, actualOutput) { value ->
@@ -160,7 +161,7 @@ class MediaJobWorker(
     }
 
     private fun sanitizeFileBaseName(name: String): String {
-        val sanitized = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")
+        val sanitized = name.replace(Regex("""[/\\\p{Cntrl}]"""), "_")
             .trim(' ', '.')
             .take(120)
         return sanitized.ifBlank { "media" }
