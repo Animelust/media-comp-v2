@@ -155,7 +155,6 @@ object UniversalMetadataReader {
         if (p + 2 > data.size) return null
         val compressed = data[p++].toInt() != 0
         val method = data[p++].toInt() and 255
-        while (p < data.size && data[p++] != 0.toByte()) { }
         while (p < data.size && data[p++] != 0.toByte()) { } // language tag
         while (p < data.size && data[p++] != 0.toByte()) { } // translated keyword
         if (p > data.size) return null
