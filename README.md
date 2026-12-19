@@ -66,6 +66,25 @@ Software AV1 on a phone is very slow.
 - Install the generated debug APK on a Galaxy S25 Ultra and test AVIF, JPEG XL, HEIC, HEVC and AV1 independently.
 - Verify 4K/8K video, HDR clips, variable frame rate, audio passthrough, metadata, cancellation and thermal throttling.
 
+## Safe rollback and versioning
+
+The unmodified source snapshot is preserved on `backup/original-main`. The v2 UI and reliability changes are a separate commit on `main`; no history rewrite is needed to back them out.
+
+To inspect the untouched baseline:
+
+```bash
+git switch backup/original-main
+```
+
+To revert the initial v2 change on `main` while preserving history:
+
+```bash
+git switch main
+git revert d07edd76f07c7758fc65973d2ec83ec3cb4dbb07
+```
+
+Continue development on feature branches and merge through pull requests. Avoid force-pushing `main`.
+
 ## Unverified (check these first)
 
 - `scripts/build_native.sh`: library flags and the pinned tags (aom v3.12.1, libavif v1.3.0, libjxl v0.11.1) are
