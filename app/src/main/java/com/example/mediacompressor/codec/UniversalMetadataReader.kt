@@ -152,15 +152,30 @@ object UniversalMetadataReader {
 
     private fun parsePngInternationalText(data: ByteArray, warnings: MutableList<String>): ByteArray? {
         var p = "XML:com.adobe.xmp".length + 1
-        if (p + 2 > data.size) return null
-        val compressed = data[p++].toInt() != 0
+        if (p + 2 > data.size) {
+            warnings += "Malformed PNG XMP iTXt chunk."
+            return null
+        }
+        val compressionFlag = data[p++].toInt() and 255
         val method = data[p++].toInt() and 255
-        while (p < data.size && data[p++] != 0.toByte()) { } // language tag
-        while (p < data.size && data[p++] != 0.toByte()) { } // translated keyword
-        if (p > data.size) return null
+        if (compressionFlag !in 0..1 || method != 0) {
+            warnings += "Unsupported PNG XMP iTXt compression settings."
+            return null
+        }
+
+        fun skipNullTerminatedField(): Boolean {
+            while (p < data.size) {
+                if (data[p++].toInt() == 0) return true
+            }
+            return false
+        }
+        if (!skipNullTerminatedField() || !skipNullTerminatedField()) {
+            warnings += "Malformed PNG XMP iTXt language or translated-keyword field."
+            return null
+        }
+
         val payload = data.copyOfRange(p, data.size)
-        if (!compressed) return payload
-        if (method != 0) { warnings += "Unsupported PNG iTXt compression method."; return null }
+        if (compressionFlag == 0) return payload
         return inflate(payload, warnings)
     }
 
