@@ -12,9 +12,16 @@ class IsoBmffMetadataReaderTest {
         val auxc = box("auxC", byteArrayOf(0, 0, 0, 0) + "urn:com:apple:photo:2020:aux:hdrgainmap\u0000".toByteArray())
         val ipco = box("ipco", colrNclx + colrIcc + auxc)
         val pitm = box("pitm", byteArrayOf(0, 0, 0, 0, 0, 1))
-        // ipma v0/flags0, one item (id 1), one association (property index 1).
-        val ipma = box("ipma", byteArrayOf(0,0,0,0, 0,0,0,1, 0,1, 2,1,2))
-        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma)
+        // Primary item 1 references nclx + ICC; auxiliary item 2 references auxC.
+        val ipma = box("ipma", byteArrayOf(
+            0,0,0,0, 0,0,0,2,
+            0,1, 2,1,2,
+            0,2, 1,3
+        ))
+        // auxl: auxiliary item 2 points to primary/master item 1.
+        val auxl = box("auxl", byteArrayOf(0,2, 0,1, 0,1))
+        val iref = box("iref", byteArrayOf(0,0,0,0) + auxl)
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma + iref)
         val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
         val file = ftyp + meta
 
@@ -38,6 +45,21 @@ class IsoBmffMetadataReaderTest {
         val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
         assertEquals(SourceImageFormat.HEIC, result.sourceFormat)
         assertArrayEquals(profile, result.iccProfile)
+    }
+
+
+    @Test fun ignoresUnrelatedGainMapAuxiliaryPropertyWithoutAuxlLinkToPrimary() {
+        val auxc = box("auxC", byteArrayOf(0,0,0,0) + "urn:example:hdrgainmap".toByteArray())
+        val ipco = box("ipco", auxc)
+        val pitm = box("pitm", byteArrayOf(0,0,0,0,0,1))
+        val ipma = box("ipma", byteArrayOf(0,0,0,0, 0,0,0,1, 0,1, 0))
+        // Auxiliary item 2 points to item 3, not primary item 1.
+        val auxl = box("auxl", byteArrayOf(0,2, 0,1, 0,3))
+        val iref = box("iref", byteArrayOf(0,0,0,0) + auxl)
+        val meta = box("meta", byteArrayOf(0,0,0,0) + pitm + ipco + ipma + iref)
+        val ftyp = box("ftyp", "avif".toByteArray() + byteArrayOf(0,0,0,0) + "mif1".toByteArray())
+        val result = UniversalMetadataReader.read((ftyp + meta).inputStream())
+        assertFalse(result.hdr.hasGainMap)
     }
 
     private fun box(type: String, payload: ByteArray): ByteArray {
