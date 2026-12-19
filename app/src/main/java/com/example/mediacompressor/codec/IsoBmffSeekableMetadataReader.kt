@@ -161,7 +161,8 @@ internal object IsoBmffSeekableMetadataReader {
                     require(payload.isNotEmpty()) { "XMP item is empty." }
                     if (xmp == null) xmp = payload
                     val xmpText = payload.toString(Charsets.UTF_8)
-                    if (xmpText.contains("hdrgm:", true) || xmpText.contains("GainMap", true)) gainMap = true
+                    if (xmpText.contains("hdrgm:", true) || xmpText.contains("GainMap", true) ||
+                        xmpText.contains("HasExtendedXMP", true)) gainMap = true
                 }
             } catch (e: Exception) {
                 warnings += "Could not extract associated metadata item ${item.id}: ${e.message ?: "invalid extent"}"
