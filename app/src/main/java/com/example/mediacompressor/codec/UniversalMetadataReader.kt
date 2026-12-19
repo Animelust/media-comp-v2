@@ -135,7 +135,7 @@ object UniversalMetadataReader {
                         icc = inflate(data.copyOfRange(zero + 2, data.size), warnings)
                     } else warnings += "Malformed PNG iCCP chunk."
                 }
-                "iTXt" -> if (xmp == null && data.startsWith("XML:com.adobe.xmp\\u0000".toByteArray())) {
+                "iTXt" -> if (xmp == null && data.startsWith("XML:com.adobe.xmp\u0000".toByteArray())) {
                     xmp = parsePngInternationalText(data, warnings)
                 }
                 "cICP" -> if (data.size >= 4) hdr = HdrSignalling(
