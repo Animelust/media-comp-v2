@@ -147,7 +147,7 @@ object UniversalMetadataReader {
             }
         }
         if (chunks > MAX_CHUNKS) warnings += "PNG chunk count exceeded the safety limit."
-        return ContainerMetadata(SourceImageFormat.PNG, exif, icc, xmp, hdr = hdr, warnings = warnings)
+        return ContainerMetadata(SourceImageFormat.PNG, exif, icc, xmp, hdr = hdr.copy(hasGainMap = hasGainMapXmp(xmp)), warnings = warnings)
     }
 
     private fun parsePngInternationalText(data: ByteArray, warnings: MutableList<String>): ByteArray? {
@@ -216,8 +216,14 @@ object UniversalMetadataReader {
             }
         }
         return ContainerMetadata(SourceImageFormat.WEBP, exif, icc, xmp,
-            hdr = HdrSignalling(hasGainMap = xmp?.toString(Charsets.UTF_8)?.contains("hdrgm:", true) == true),
+            hdr = HdrSignalling(hasGainMap = hasGainMapXmp(xmp)),
             warnings = warnings)
+    }
+
+    private fun hasGainMapXmp(xmp: ByteArray?): Boolean {
+        val packet = xmp?.toString(Charsets.UTF_8) ?: return false
+        return packet.contains("hdrgm:", ignoreCase = true) ||
+            packet.contains("GainMap", ignoreCase = true)
     }
 
     private fun skipFully(input: InputStream, length: Long): Boolean {
