@@ -112,6 +112,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val queuedIds = _state.value.jobs.filter { it.status == JobStatus.QUEUED }.map { it.id }
         if (_state.value.running || queuedIds.isEmpty()) return
 
+        ProcessingService.onProcessingTimeout = { runJob?.cancel() }
+
         // Start the foreground service before changing UI state. Android can reject this call
         // (for example, because of a foreground-service restriction); leave the queue retryable.
         try {
@@ -125,6 +127,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     } else job
                 })
             }
+            ProcessingService.onProcessingTimeout = null
             return
         }
 
@@ -138,6 +141,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
             } finally {
                 runCatching { app.stopService(Intent(app, ProcessingService::class.java)) }
+                ProcessingService.onProcessingTimeout = null
                 _state.update { state ->
                     state.copy(
                         running = false,
@@ -209,6 +213,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         } finally {
             tmp.delete()
         }
+    }
+
+    override fun onCleared() {
+        ProcessingService.onProcessingTimeout = null
+        runJob?.cancel()
+        super.onCleared()
     }
 
     private fun patch(id: Long, change: (MediaJob) -> MediaJob) = _state.update { s ->
